@@ -918,19 +918,19 @@ function Blu-AlarmSet()
 		[string] $Device = $Device,
 		
 		[Nullable[uint32]] $Id, # Id of existing alarm to modify, skip if creating new!
-		$Enable = 1, # 1 for enabled, 0 for disabled
+		$Enable = 1, # 1 for enabled, 0 for disabled. Default is 1 also when modifying an existing alarm, so specify 0 to keep it disabled!
 		$Hour = 8,
 		$Minute = 30,
 		[ValidatePattern('^[01]{7}$')] [string] $Days = "0000000", # Bit string representing weekdays (SMTWTFS)
 		$Timeout = 0, # Minutes of alarm before turning off, 0 means never.
 		$Volume = 25, # Volume in percent
 		$FadeIn = 0, # 0 or 1
-		$Sound = "Current play queue or station",
+		$Sound = "Current play queue or station", # Name of the alarm sound. To list them: Blu-Invoke -Path RadioBrowse -Options @{ service = 'Alarms' }
 		$Image = "img/cover.png",
-		$Url = "undefined",
-		$TimeZone = "Europe/Oslo"
+		$Url = "undefined", # Address of the alarm sound, e.g. Spotify:play. Values of URL from the list must be decoded first, with [uri]::UnescapeDataString()
+		$TimeZone = "Europe/Oslo",
+		[ValidatePattern('^([01][0-9]|2[0-3])[0-5][0-9]$')] [string] $End # Time of day to stop, e.g. 1730. Replaces Timeout, and makes it a schedule instead of an alarm.
 	)
-	# TODO: Untested!
 	$Names = @{ # Names used in the request
 		Enable = 'enable'
 		Hour = 'hour'
@@ -953,6 +953,13 @@ function Blu-AlarmSet()
 		if ($Id -eq $null -or $PSBoundParameters.ContainsKey($Name)) {
 			$Options[$Names[$Name]] = Get-Variable $Name -ValueOnly
 		}
+	}
+	if ($End) {
+		# Same as the official app does for a schedule: Send the time to stop instead of the duration,
+		# and turn off the fallback alarm (for when the network is unavailable).
+		$Options.Remove('duration')
+		$Options['end'] = $End
+		$Options['useBackup'] = 'false'
 	}
 	(Blu-Invoke -Device $Device -Path Alarms -Options $Options).alarm
 }

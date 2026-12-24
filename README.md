@@ -202,12 +202,13 @@ the older ones.
   `id=input2`.
 - `Spotify:play` is also in the official documentation, but the code of the
   official app has another variant: `Spotify:spotify:play`.
-- Radio Paradise is now a menu with several channels, and no longer listed by
-  [/RadioBrowse](#radiobrowse). Use [/Browse](#browse) with parameter `key` set
-  to `RadioParadise:` to list them. The first number is the channel, and the
-  second is the quality: `20` for MQA and `4` for CD quality. The url in the
-  table is The Main Mix in MQA quality. The official documentation has an example
-  of a preset with the same format: `RadioParadise:/42:4/Serenity`.
+- Radio Paradise is now a separate service with several channels. To list them,
+  use [/RadioBrowse](#radiobrowse) with `service=RadioParadise`, or
+  [/Browse](#browse) with parameter `key` set to `RadioParadise:`. The first
+  number is the channel, and the second is the quality: `20` for MQA and `4` for
+  CD quality. The url in the table is The Main Mix in MQA quality. The official
+  documentation has an example of a preset with the same format:
+  `RadioParadise:/42:4/Serenity`.
 
 ### /ExternalSource
 
@@ -761,6 +762,11 @@ versions there is also an attribute `typeIndex`, which can be used in parameter
 `inputTypeIndex`. The inputs of a BluOS hub are listed by separate elements
 `remoteitem`.
 
+With `service=Alarms` the response contains the available sounds for
+[alarms](#alarms). Most of them are menus, and some of the menus have their own
+attribute `service`, e.g. `Capture` for the inputs. Then use that value in
+parameter `service` to get the contents, instead of `Alarms`.
+
 Note that the value of `URL` is already URL encoded.
 
 Sample [default response](Samples/RadioBrowse.xml),
@@ -1085,22 +1091,37 @@ Alarms can be created by setting various parameters:
   and tuesdays.
 - `duration` : Timeout in minutes before the alarm turns off automatically,
   0 means never. Official application supports between 15 minutes and 2 hours.
-- `end` : Time of day to stop, on the format HHmm, e.g. `1730`. The official app
-  uses this instead of `duration` for what it calls a schedule. Only supported
-  if the response has attribute `supportsEndTime` with value `true`.
+- `end` : Time of day to stop, on the format HHmm, e.g. `1730`. This is used
+  instead of `duration` for a schedule, see below. Only supported if the
+  response has attribute `supportsEndTime` with value `true`.
 - `source` : The name of the alarm sound, e.g. "Current play queue or station".
-- `service` : The name of the service that the alarm sound is from, if any.
-- `url` : The address of the alarm sound, the same kind of value as in
+  The available alarm sounds are listed by [/RadioBrowse](#radiobrowse) with
+  `service=Alarms`, and this is the value of attribute `text`.
+- `service` : The name of the service that the alarm sound is from. The official
+  app only sends it if the alarm sound has attribute `service` in the list, and
+  e.g. Spotify, Radio Paradise and the inputs do not.
+- `url` : The address of the alarm sound, e.g. `Spotify:play`, from attribute
+  `URL` in the list. This is the same kind of value as in
   [/SetPreset](#setpreset). It is not set, or has the value "undefined", when
   the alarm sound is the current play queue or station.
 - `image` : The image to show for the alarm sound, e.g. "img/cover.png".
-- `volume` : The alarm sound volume, in percent.
+- `volume` : The alarm sound volume, in percent. The response also contains the
+  same volume in decibel, as `voldb`.
 - `fadein` : If the alarm sound should fade in, value is 0 or 1.
 - `shuffle` : If the alarm sound should be shuffled, value is `true` or `false`.
-- `useBackup` : TODO: Still unknown. The official app sends `true` for alarms,
-  and `false` for schedules.
+- `useBackup` : Value is `true` or `false`, default is `true`. Most likely this
+  is the fallback alarm that is used if the network is unavailable, mentioned in
+  the description of alarms in the official app.
 - `enable` : Value 1 for enabled and 0 for disabled.
 - `tz` : The timezone name.
+
+Since BluOS 4.16.6 from May 2026 there are two types, [alarms and
+schedules](https://support.bluos.net/hc/en-us/articles/40472330038423-Creating-Alarms-and-Schedules).
+An alarm is for waking up, and stops after a while. A schedule is for starting
+and stopping music at set times. Both are created with the same request, and are
+in the same list. The official app creates a schedule by setting `end` instead of
+`duration`, and `useBackup` to `false`. Anything with `end` in the response is
+shown as a schedule.
 
 Response from creating alarms is the same as /Alarms; listing all current
 alarms.
@@ -1111,7 +1132,11 @@ this.
 
 Alarms can be modified by including parameter `id` identifying the alarm entry,
 and then any of the above parameters that should be modified. Response is same
-as /Alarms; listing all current alarms.
+as /Alarms; listing all current alarms. If there is no alarm with that `id`, the
+request is ignored, without an error message.
+
+NOTE: Always include parameter `enable` when modifying an alarm. Without it the
+alarm is enabled, even if it was disabled before.
 
 Alarms can be deleted by including parameter `id` identifying the alarm entry and
 then parameter `delete` with value 1. Response is same as /Alarms; listing all
