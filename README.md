@@ -89,6 +89,16 @@ report. This is controlled by two optional parameters:
   kept open until the response is different from the previous one (using the
   etag for comparison), or until the timeout has been reached.
 
+PowerShell example which gets the current status, and then waits up to 100
+seconds for it to change:
+
+```powershell
+$Status = (Invoke-RestMethod -Uri '192.168.0.123:11000/Status').status
+$Status = (Invoke-RestMethod -Uri "192.168.0.123:11000/Status?timeout=100&etag=$($Status.etag)").status
+```
+
+Repeat the last line to keep following the changes.
+
 The official documentation has some rules for clients:
 
 - Without long polling, send at most one request every 30 seconds.
@@ -122,7 +132,8 @@ Optional parameter `url` can be set directly to a stream url to play. This can
 be any streamable media url, such as an mp3 file, or it can be an "internal" url
 identifier used in BluOS, e.g. `Capture:bluez:bluetooth` or
 `Tidal:radio:track/43781115` (the latter from the trackstationid attribute of
-/Songs response from Tidal service). The value must be URL encoded.
+/Songs response from Tidal service), see [Internal urls](#internal-urls). The
+value must be URL encoded.
 
 The [response](Samples/Play.xml) indicates the resulting state, which is also
 reported by [/Status](#status). On success the state should be `play`, or
@@ -153,16 +164,50 @@ According to the official documentation there are different ways to do it:
   [/RadioBrowse](#radiobrowse) with `service=Capture`. This is the only way to
   select an input on a BluOS hub.
 - Parameter `inputTypeIndex`, set to the type of input and a number, for example
-  `spdif-2` for the second optical input. The number starts from 1 for each
-  type. The types are `spdif` (optical), `analog`, `coax`, `bluetooth`, `arc`,
-  `earc`, `phono`, `computer`, `aesebu`, `balanced` and `microphone`. This
-  requires BluOS version 4.2.0 or newer.
+  `spdif-1` for the first optical input. The number starts from 1 for each type.
+  The types are `spdif` (optical), `analog`, `coax`, `bluetooth`, `arc`, `earc`,
+  `phono`, `computer`, `aesebu`, `balanced` and `microphone`. This requires BluOS
+  version 4.2.0 or newer. The type is not always obvious, e.g. USB C is `spdif-2`
+  on PULSE FLEX (P130). The value to use is in attribute `typeIndex` in the
+  response from [/RadioBrowse](#radiobrowse).
 - Parameter `inputIndex`, set to the number of the input in the response from
   [/Settings](#settings) with `id=capture`, starting from 1 and not counting
   Bluetooth. This is for BluOS versions newer than 3.8.0 and older than 4.2.0.
 
 The last two can also select an input that is not active, and may be missing
 from the /RadioBrowse response for that reason.
+
+#### Internal urls
+
+The "internal" urls of inputs and services are not the same on all players, and
+some of them have changed between BluOS versions, so it is best to get them from
+the player. For inputs and Spotify, use [/RadioBrowse](#radiobrowse) with
+`service=Capture`. These are some examples, before URL encoding:
+
+| Source         | Newer versions                             | Older versions                                              |
+| -------------- | ------------------------------------------ | ----------------------------------------------------------- |
+| Bluetooth      | `Capture:bluez:bluetooth`                  | `Capture:bluez:bluetooth`                                   |
+| Optical        | `Capture:hw:soundspdif,0/1/25/2?id=input1` | `Capture:hw:1,0/1/25/2`                                     |
+| USB C          | `Capture:hw:soundspdif,0/1/25/2?id=input2` | -                                                           |
+| Spotify        | `Spotify:play`                             | `Capture:spotify:play`                                      |
+| Radio Paradise | `RadioParadise:/0:20`                      | `RadioParadise:http://stream-tx3.radioparadise.com/aac-320` |
+
+The newer ones are from PULSE FLEX (P130) in December 2026, and similar ones
+have been seen on other players in 2022 or later. The older ones were seen
+between 2017 and 2019. It has not been tested whether newer players still accept
+the older ones.
+
+- Optical depends on the model. The example in the official documentation has
+  `imxspdif` instead of `soundspdif`, and so does NAD C 700, which also has
+  `id=input2`.
+- `Spotify:play` is also in the official documentation, but the code of the
+  official app has another variant: `Spotify:spotify:play`.
+- Radio Paradise is now a menu with several channels, and no longer listed by
+  [/RadioBrowse](#radiobrowse). Use [/Browse](#browse) with parameter `key` set
+  to `RadioParadise:` to list them. The first number is the channel, and the
+  second is the quality: `20` for MQA and `4` for CD quality. The url in the
+  table is The Main Mix in MQA quality. The official documentation has an example
+  of a preset with the same format: `RadioParadise:/42:4/Serenity`.
 
 ### /ExternalSource
 
@@ -283,8 +328,11 @@ available volume range for the player with parameter `abs_db`, alternatively
 with parameter `db` and a relative value as a positive or negative number
 (typical value 2) which works similar to classical volume up/down buttons. The
 widest possible range depends on the model, e.g. -90 to 0 dB for PULSE FLEX 2i
-and -80 to 0 dB for NAD C 700, and it can be limited with `volumeLimits` in
-[/audiomodes](#audiomodes).
+and PULSE FLEX (P130), -80 to 0 dB for NAD C 700 and -80 to 12 dB for NAD C 658.
+It can be limited with `volumeLimits` in [/audiomodes](#audiomodes), and the
+default may already be limited, e.g. to -65 to 0 dB for PULSE FLEX (P130). Both
+the widest and the configured range are in the response from
+[/Settings](#settings) with `id=audio`.
 
 Mute can also be controlled using parameter `mute`, with value `1` to mute and
 `0` to unmute. (In version 1.7 of the official documentation the description of
@@ -404,6 +452,21 @@ For example, to add an album from Tidal to the end of the queue:
 There is normally no need to put this together manually. The response from
 [/Browse](#browse) has complete /Add requests for the items it lists.
 
+### /Load
+
+Replaces the play queue with a playlist, and starts playing it. Required
+parameter `service` is the name of the service, and the playlist is identified
+by one of these:
+
+- `id` : A playlist from a streaming service, e.g. with `service=Tidal`.
+- `name` : A playlist saved on the player, with `service=BluOS`.
+
+The request is not described in the official documentation, but players return
+it as the address of playlists: In attribute `url` in the response from
+[/Presets](#presets), and in attribute `playURL` in the response from
+[/Browse](#browse). It has not been tested directly, but the response is probably
+the same as from [/Preset](#preset).
+
 ### /MovePlayback
 
 Moves playback to another player, including the play queue and current position.
@@ -505,6 +568,12 @@ secondary devices using a separate /SlaveVolume endpoint with parameter `slave`,
 and optionally `port`, as well as the same parameters to specify the volume
 value, such as `db`. Without any volume value, the response is the current
 volume of the secondary device, with attributes `min`, `max` and `step`.
+
+For a stereo pair this is the balance between the two devices. In the response
+from [/Settings](#settings) with `id=audio` it is setting `db`, with display name
+"Balance" and a value between `-10` and `10` in steps of 0.5. Attribute `url` is
+this endpoint with the address and port number of the secondary device, e.g.
+`/SlaveVolume?slave=192.168.0.124:11000`.
 
 ### /RemoveSlave
 
@@ -646,7 +715,8 @@ Playlists can be created by [/Save](#save), [/AddToPlaylist](#addtoplaylist) etc
 To get the songs in a playlist use [/Songs](#artists-albums-and-songs), and to
 play it use [/Add](#add). Playlists from streaming services are identified by
 attribute `id`, which is the value to use in parameter `playlistid`. Playlists
-saved on the player are identified by name, in parameter `playlist`.
+saved on the player are identified by name, in parameter `playlist`. Another way
+to play a playlist is [/Load](#load).
 
 The following is not mentioned in the official documentation, but used by [other
 projects](#other-projects) with BluOS version 4.18: Playlists saved on the
@@ -684,16 +754,17 @@ Items with `type` set to `audio` can be played, by using the value of `URL` in
 parameter `url` of [/Play](#play).
 
 With `service=Capture` the response contains the inputs that are currently
-available, such as Bluetooth and optical, and some other sources. They can also
-be played with [/Play](#play), using the value of `URL`. In newer versions there
-is also an attribute `typeIndex`, which can be used in parameter
+available, such as Bluetooth and optical, and some other sources, such as
+Spotify. They can also be played with [/Play](#play), using the value of `URL`,
+which is [different](#internal-urls) between models and BluOS versions. In newer
+versions there is also an attribute `typeIndex`, which can be used in parameter
 `inputTypeIndex`. The inputs of a BluOS hub are listed by separate elements
 `remoteitem`.
 
 Note that the value of `URL` is already URL encoded.
 
 Sample [default response](Samples/RadioBrowse.xml),
-[service=Capture response](Samples/RadioBrowse_service_Capture.xml),
+[service=Capture response](Samples/RadioBrowse_service_Capture.xml) (from 2019),
 [service=TuneIn response](Samples/RadioBrowse_service_TuneIn.xml).
 
 ### /RadioPresets
@@ -1050,10 +1121,10 @@ current alarms.
 
 Without parameters the [response](Samples/audiomodes.xml) indicates the current
 value of all "audio mode" related settings. EDIT: Tested 21.04.2021 and did no
-longer get current values, but changes can still be performed as described next.
-The current values are available from [/Settings](#settings) instead, with
-parameter `id` set to `audio` for most of them, and to `capture` for
-`bluetoothAutoplay`.
+longer get current values, and in December 2026 the response was empty, but
+changes can still be performed as described next. The current values are
+available from [/Settings](#settings) instead, with parameter `id` set to `audio`
+for most of them, and to `capture` for `bluetoothAutoplay`.
 
 NOTE: The audio options vary depending on the model of the BluOS Player,
 see the following [article](https://support.bluos.net/hc/en-us/articles/360036429314-Adjusting-Audio-Settings).
@@ -1067,7 +1138,8 @@ an HTTP Get request can be used as well, e.g. `/audiomodes?bluetoothAutoplay=3`.
   - `1` means automatic
   - `2` means guest
   - `3` means off
-- `channelMode`
+- `channelMode`, which is not in the response from [/Settings](#settings) for
+  players in a stereo pair, or for PULSE SOUNDBAR+
   - `default` (means mono output on a mono speaker like Flex, otherwise stereo
     output)
   - `left`
@@ -1147,14 +1219,15 @@ settings in this way.
 
 #### Settings by model
 
-The table shows what some players have returned from /Settings, collected from
-[other projects](#other-projects).
+The table shows what some players have returned from /Settings, mostly collected
+from [other projects](#other-projects).
 
 | Player                       | Tone controls | Listening mode                   |
 | ---------------------------- | ------------- | -------------------------------- |
 | NODE (N130)                  | Yes           | No                               |
 | POWERNODE (N331)             | Yes           | `MUSIC`, `MOVIE`, `TV`           |
 | PULSE FLEX 2i                | Yes           | No                               |
+| PULSE FLEX (P130)            | Yes           | No                               |
 | PULSE SOUNDBAR+              | Yes           | `off`, `music`, `movie`, `night` |
 | NAD C 700                    | Yes           | No                               |
 | NAD C 3050 with BluOS module | No            | No                               |

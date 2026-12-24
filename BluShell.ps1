@@ -1,18 +1,23 @@
 #
 # Unofficial PowerShell wrapper for the BluOS Web/REST API,
-# served by Bluesound multi-room music devices.
-# See: https://nadelectronics.com/bluos/
+# served by multi-room music devices from Bluesound, NAD and others.
+# See README.md for documentation of the API and more about the sources.
 #
-# Bluesound is an award-winning wireless hi-res sound system.
-# (https://www.bluesound.com/)
-#
-# BluOS is an advanced operating system and music management software.
-# (https://nadelectronics.com/bluos/)
+# BluOS is an advanced operating system and music management software
+# (https://bluos.io). It is used in products from several brands:
+#   - Bluesound, an award-winning wireless hi-res sound system
+#     (https://www.bluesound.com).
+#   - NAD, in several of their amplifiers, receivers and streamers
+#     (https://nadelectronics.com/pages/bluos).
+#   - Others, such as DALI and Monitor Audio.
 #
 # Sources:
 #   - https://helpdesk.bluesound.com/discussions/viewtopic.php?f=4&t=2293&sid=e011c0bdf3ede3ea1aeb057de63c1da8
 #   - https://github.com/venjum/bluesound
+#   - Official API documentation, "BluOS Custom Integration API"
+#     (https://bluos.io/downloads/)
 #
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '')]
 param
 (
 	[Parameter(HelpMessage='Default hostname or IP address of the BluOS device to control')]
@@ -72,6 +77,7 @@ function Blu-Invoke()
 	Write-Verbose "Invoke-RestMethod ${ApiUrl}/${PathAndQuery} -Method ${Method}$(if($Headers){" -Headers $($Headers | ConvertTo-Json -Compress)"})$(if($Body){" -Body $($Body | ConvertTo-Json -Compress)"})"
 	if ($PSCmdlet.ShouldProcess("${Device} ${Method} request ${PathAndQuery}", 'Invoke')) {
 		$Response = Invoke-RestMethod "${ApiUrl}/${PathAndQuery}" -Method $Method -Headers $Headers -Body $Body
+		if (!$?) { return } # The request failed, and the error has already been reported
 		if ($Response -is [System.Xml.XmlDocument]) { # Expecing XML from REST API, but not from Web API ($WebApi)
 			Write-Verbose $Response.OuterXml
 			if ($RawResponse) {
@@ -122,11 +128,18 @@ function Blu-Status()
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
 		
-		[Nullable[uint32]] $Timeout
+		[Nullable[uint32]] $Timeout,
+		[string] $ETag
 	)
+	# Arguments Timeout and ETag are optional, default is to return the current status immediately.
+	# Specify both to wait until the status changes (long polling): ETag is the value of attribute
+	# etag from the previous response, and Timeout is the maximum number of seconds to wait.
 	$Options = @{}
 	if ($Timeout -ne $null) {
 		$Options['timeout'] = $Timeout
+	}
+	if ($ETag) {
+		$Options['etag'] = $ETag
 	}
 	Blu-Invoke -Device $Device -Path Status -Options $Options
 }
@@ -309,7 +322,7 @@ function Blu-PlayqueueListTracks()
 		[Nullable[uint32]] $StartPosition,
 		[Nullable[uint32]] $EndPosition
 	)
-	(Blu-PlayqueueList -Device $Device -StartPosition $StartPosition -EndPosition $EndPosition).song
+	(Blu-Playqueue -Device $Device -StartPosition $StartPosition -EndPosition $EndPosition).song
 }
 function Blu-PlayqueueDeleteTrack()
 {
@@ -321,7 +334,7 @@ function Blu-PlayqueueDeleteTrack()
 		[Parameter(Mandatory=$True)]
 		[uint32] $Position
 	)
-	Blu-Invoke -Device $Device -Path Delete -Options ${ id = $Position }
+	Blu-Invoke -Device $Device -Path Delete -Options @{ id = $Position }
 }
 function Blu-PlayqueueMoveTrack()
 {
@@ -335,7 +348,7 @@ function Blu-PlayqueueMoveTrack()
 		[Parameter(Mandatory=$True)]
 		[uint32] $ToPosition
 	)
-	Blu-Invoke -Device $Device -Path Move -Options ${ old = $FromPosition; new = $ToPosition }
+	Blu-Invoke -Device $Device -Path Move -Options @{ old = $FromPosition; new = $ToPosition }
 }
 function Blu-PlayqueueSave()
 {
@@ -378,6 +391,7 @@ function Blu-VolumeSetPercent()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
+		[Parameter(Mandatory=$True)]
 		[ValidateRange(0, 100)] [byte] $Value, # Percent of configured available volume range for the player
 		[switch] $TellSlaves
 	)
@@ -390,7 +404,8 @@ function Blu-VolumeSetDb()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		[ValidateRange(-80, 0)] [int16] $Value, # Limited by configured available volume range for the player, default between -80 and 0.
+		[Parameter(Mandatory=$True)]
+		[ValidateRange(-90, 0)] [int16] $Value, # Limited by configured available volume range for the player, widest possible depends on the model, e.g. -90 to 0 for PULSE FLEX 2i.
 		[switch] $TellSlaves
 	)
 	Blu-Invoke -Device $Device -Path Volume -Options @{ abs_db = $Value; tell_slaves = [int]$TellSlaves.IsPresent }
@@ -402,7 +417,7 @@ function Blu-VolumeAdjust()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		[byte] $Value = 2, # Relative value in dB, negative is decrease, positive is increase.
+		[int16] $Value = 2, # Relative value in dB, negative is decrease, positive is increase.
 		[switch] $TellSlaves
 	)
 	Blu-Invoke -Device $Device -Path Volume -Options @{ db = $Value; tell_slaves = [int]$TellSlaves.IsPresent }
@@ -438,8 +453,9 @@ function Blu-Repeat()
 		$State = $Modes.IndexOf($ModeCaseSensitive)
 		$Options = @{ state = $State }
 	}
-	$Response = Blu-Invoke -Device $Device -Path Repeat -Options $Options
-	$Modes[$Response.playlist.repeat]
+	Blu-Invoke -Device $Device -Path Repeat -Options $Options | ForEach-Object { # Skipped when there is no response, e.g. with -WhatIf
+		$Modes[$_.repeat]
+	}
 }
 function Blu-Shuffle()
 {
@@ -459,11 +475,13 @@ function Blu-Shuffle()
 	if ($Mode) {
 		$ModeCaseSensitive = $Modes -eq $Mode | Select-Object -First 1
 		$State = $Modes.IndexOf($ModeCaseSensitive)
-		$Response = Blu-Invoke -Device $Device -Path Shuffle -Options @{ state = $State }
-		$Modes[$Response.playlist.shuffle]
+		Blu-Invoke -Device $Device -Path Shuffle -Options @{ state = $State } | ForEach-Object { # Skipped when there is no response, e.g. with -WhatIf
+			$Modes[[int]$_.shuffle] # May be missing from the response when off
+		}
 	} else {
-		$Response = Blu-Status -Device $Device
-		$Modes[$Response.status.shuffle]
+		Blu-Status -Device $Device | ForEach-Object {
+			$Modes[[int]$_.shuffle]
+		}
 	}
 }
 
@@ -479,11 +497,15 @@ function Blu-PlayerGroupAdd()
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
 		[string] $GroupName,
+		[Parameter(Mandatory=$True)]
 		[string] $SlaveIP,
 		[ValidateSet('MultiPlayer', 'StereoPair', 'HomeTheater')] [string] $GroupType,
 		[string] $SlaveType = 'right'
 	)
-	$Options = @{ slave = $SlaveIP; group = $GroupName }
+	$Options = @{ slave = $SlaveIP }
+	if ($GroupName) {
+		$Options['group'] = $GroupName
+	}
 	if ($GroupType -eq 'StereoPair') {
 		if ($SlaveType -eq 'right') {
 			$Options['channelMode'] = 'left'
@@ -494,7 +516,6 @@ function Blu-PlayerGroupAdd()
 		} else {
 			throw "SlaveType in StereoPair must be either 'left' or 'right'"
 		}
-		Blu-Invoke -Device $Device -Path AddSlave -Options $Options
 	} elseif ($GroupType -eq 'HomeTheater') {
 		throw "HomeTheater groups not implemented yet - see README.md"
 	}
@@ -507,6 +528,7 @@ function Blu-PlayerGroupRemove()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
+		[Parameter(Mandatory=$True)]
 		[string] $SlaveIP
 	)
 	Blu-Invoke -Device $Device -Path RemoveSlave -Options @{ slave = $SlaveIP } | Out-Null
@@ -550,7 +572,9 @@ function Blu-RadioPresets()
 		$Service = "TuneIn"
 	)
 	# TODO: We just want the individual items, not the strange category elements, but as plain "objects"!
-	(Blu-Invoke -Device $Device -Path RadioPresets -Options @{ service = $Service }).SelectNodes("/radiotime/category/item")
+	Blu-Invoke -Device $Device -Path RadioPresets -Options @{ service = $Service } | ForEach-Object { # Skipped when there is no response, e.g. with -WhatIf
+		$_.SelectNodes("/radiotime/category/item")
+	}
 }
 function Blu-RadioAddPreset()
 {
@@ -574,7 +598,7 @@ function Blu-RadioAddPreset()
 }
 function Blu-RadioDeletePreset()
 {
-	[CmdletBinding(SupportsShouldProcess=$True)]
+	[CmdletBinding()]
 	param(
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
@@ -597,7 +621,7 @@ function Blu-Sources()
 	# Request with option service=Capture returns enabled/connected inputs.
 	# Requests without service parameter defaults to "service=TuneIn", this request
 	# is performed from separate method: Blu-Radios.
-	(Blu-Invoke -Device $Device -Path RadioBrowse -Options @{ service = Capture }).item
+	(Blu-Invoke -Device $Device -Path RadioBrowse -Options @{ service = 'Capture' }).item
 }
 function Blu-Playlists()
 {
@@ -609,7 +633,9 @@ function Blu-Playlists()
 		$Service = "LocalMusic"
 	)
 	# Request without service parameter defaults to "service=LocalMusic"
-	(Blu-Invoke -Device $Device -Path Playlists -Options @{ service = $Service }).name
+	Blu-Invoke -Device $Device -Path Playlists -Options @{ service = $Service } | ForEach-Object {
+		$_.SelectNodes("name") # Not $_.name, since that is the name of the element itself when there are no playlists.
+	}
 }
 function Blu-Presets()
 {
@@ -645,14 +671,19 @@ function Blu-SwitchToPlaylist()
 	param(
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
-		[string] $Device = $Device
+		[string] $Device = $Device,
+
+		[Parameter(Mandatory=$True)]
+		[string] $Name
 	)
-	# TODO:
-	# http://192.168.1.38:11000/Genres?service=LocalMusic (Library)
+	# TODO: Untested!
+	# Replaces the play queue with a playlist saved on the player, and starts playing it.
+	# See Blu-Playlists for listing them, and Blu-PlayqueueSave for saving the current play queue.
+	Blu-Invoke -Device $Device -Path Load -Options @{ service = 'BluOS'; name = $Name }
 }
 function Blu-SwitchToRadio()
 {
-	[CmdletBinding(SupportsShouldProcess=$True)]
+	[CmdletBinding()]
 	param(
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
@@ -663,10 +694,10 @@ function Blu-SwitchToRadio()
 }
 function Blu-SwitchSource()
 {
-	# TODO: Blu-Source returns the complete list, with URL and image properties
+	# TODO: Blu-Sources returns the complete list, with URL and image properties
 	# of each supported service!
 	# TODO: Escape the image path or not? The following should work:
-	# http://192.168.1.38:11000/Play?url=Capture%3Ahw%3A1%2C0%2F1%2F25%2F2&preset_id&image=/images/inputIcon.png (Optical Input)
+	# http://192.168.1.38:11000/Play?inputTypeIndex=spdif-1 (Optical Input)
 	# http://192.168.1.38:11000/Play?url=Capture%3Abluez%3Abluetooth&preset_id&image=/images/BluetoothIcon.png (Bluetooth Input)
 	[CmdletBinding(SupportsShouldProcess=$True)]
 	param(
@@ -677,25 +708,19 @@ function Blu-SwitchSource()
 		[Parameter(Mandatory=$True)]
 		[ValidateSet('Optical', 'Bluetooth', 'Spotify', 'RadioParadise')] [string] $Source
 	)
-	$ServicePath = ""
-	$Image = ""
 	if ($Source -eq "Optical") {
-		$ServicePath = 'Capture:hw:1,0/1/25/2'
-		$Image = '/images/inputIcon.png'
+		$Options = @{ inputTypeIndex = 'spdif-1' } # First optical input. Requires BluOS 4.2.0 or newer. Not using the url, because it depends on the model.
 	}
 	elseif ($Source -eq "Bluetooth") {
-		$ServicePath = 'Capture:bluez:bluetooth'
-		$Image = '/images/BluetoothIcon.png'
+		$Options = @{ url = 'Capture:bluez:bluetooth'; preset_id = ''; image = '/images/BluetoothIcon.png' }
 	}
 	elseif ($Source -eq "Spotify") {
-		$ServicePath = 'Capture:spotify:play'
-		$Image = '/images/SpotifyIcon.png'
+		$Options = @{ url = 'Spotify:play' }
 	}
 	elseif ($Source -eq "RadioParadise") {
-		$ServicePath = 'Capture:RadioParadise:http://stream-tx3.radioparadise.com/aac-320'
-		$Image = '/images/ParadiseRadioIcon.png'
+		$Options = @{ url = 'RadioParadise:/0:20'; title = 'The Main Mix'; image = 'https://img.radioparadise.com/channels/0/0/cover_512x512/0.jpg' } # First channel in the list from /Browse?key=RadioParadise:
 	}
-	Blu-Invoke -Device $Device -Path Play -Options @{ url = $ServicePath; preset_id = ''; image = $Image }
+	Blu-Invoke -Device $Device -Path Play -Options $Options
 }
 function Blu-Search()
 {
@@ -722,7 +747,7 @@ function Blu-RadioSearch()
 		[Parameter(Mandatory=$True)] $Query,
 		$Service = "TuneIn"
 	)
-	# Request without service parameter defaults to "service=LocalMusic"
+	# Request without service parameter defaults to "service=TuneIn"
 	(Blu-Invoke -Device $Device -Path RadioSearch -Options @{ expr = $Query; service = $Service }).item
 }
 function Blu-Genres()
@@ -793,7 +818,17 @@ function Blu-Audiomodes()
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device
 	)
-	(Blu-Invoke -Device $Device -Path audiomodes).audiomode
+	# The response from /audiomodes is empty in newer BluOS versions, but the current values are
+	# available from /Settings: Most of them with id audio, and bluetoothAutoplay with id capture.
+	$Values = [ordered]@{}
+	'audio', 'capture' | ForEach-Object {
+		Blu-Invoke -Device $Device -Path Settings -Options @{ id = $_ }
+	} | ForEach-Object {
+		$_.SelectNodes('//setting[@value]')
+	} | ForEach-Object {
+		$Values[$_.GetAttribute('name')] = $_.GetAttribute('value') # Not $_.value, since that includes child elements with the same name.
+	}
+	[PSCustomObject] $Values
 }
 function Blu-BluetoothSetting()
 {
@@ -810,9 +845,11 @@ function Blu-BluetoothSetting()
 	if ($Mode) {
 		$ModeCaseSensitive = $Modes -eq $Mode | Select-Object -First 1
 		$State = $Modes.IndexOf($ModeCaseSensitive)
-		$Modes[(Blu-Invoke -Device $Device -Path audiomodes -Options @{ bluetoothAutoplay = $State } -Method Post).audiomode.bluetoothAutoplay]
-	} else {
-		$Modes[(Blu-Audiomodes -Device $Device).bluetoothAutoplay]
+		Blu-Invoke -Device $Device -Path audiomodes -Options @{ bluetoothAutoplay = $State } -Method Post | Out-Null
+	}
+	$CurrentState = (Blu-Audiomodes -Device $Device).bluetoothAutoplay
+	if ($null -ne $CurrentState) { # Missing if the player does not have this setting, or when there is no response, e.g. with -WhatIf
+		$Modes[$CurrentState]
 	}
 }
 function Blu-OutputMode()
@@ -823,14 +860,13 @@ function Blu-OutputMode()
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
 		
-		[ValidateSet('default', 'left', 'right')] [string] $Mode
+		[ValidateSet('default', 'left', 'right', 'mono')] [string] $Mode # Mono is only for players where the default is stereo output.
 	)
 	# Argument Mode is optional, default is to return current state.
 	if ($Mode) {
-		(Blu-Invoke -Device $Device -Path audiomodes -Options @{ channelMode = $Mode.ToLower() } -Method Post).audiomode.channelMode
-	} else {
-		(Blu-Audiomodes -Device $Device).audiomode.channelMode
+		Blu-Invoke -Device $Device -Path audiomodes -Options @{ channelMode = $Mode.ToLower() } -Method Post | Out-Null
 	}
+	(Blu-Audiomodes -Device $Device).channelMode # Empty if the setting is not available, e.g. in a stereo pair.
 }
 function Blu-Brightness()
 {
@@ -858,7 +894,7 @@ function Blu-Sleep()
 	# To change sleep time, it must be invoked with argument -Set, and for each
 	# time it steps through the settings: 15, 30, 45, 60, 90 minutes, and off. 
 	if ($Set) {
-		(Blu-Invoke -Device $Device -Path Sleep).sleep
+		(Blu-Invoke -Device $Device -Path Sleep -RawResponse).sleep # Raw because the default response is plain text when on, but an empty XML element when off
 	} else {
 		(Blu-Status -Device $Device).sleep
 	}
@@ -882,34 +918,41 @@ function Blu-AlarmSet()
 		[string] $Device = $Device,
 		
 		[Nullable[uint32]] $Id, # Id of existing alarm to modify, skip if creating new!
-		$Enable = 1, # Always 1 from GUI, not sure if setting it to 0 will disable it?
+		$Enable = 1, # 1 for enabled, 0 for disabled
 		$Hour = 8,
 		$Minute = 30,
-		$Days = "00000000", # Bit string representing weekdays (SMTWTFS)
+		[ValidatePattern('^[01]{7}$')] [string] $Days = "0000000", # Bit string representing weekdays (SMTWTFS)
 		$Timeout = 0, # Minutes of alarm before turning off, 0 means never.
-		$Volume = 0, # Volume in percent
+		$Volume = 25, # Volume in percent
 		$FadeIn = 0, # 0 or 1
 		$Sound = "Current play queue or station",
 		$Image = "img/cover.png",
 		$Url = "undefined",
 		$TimeZone = "Europe/Oslo"
 	)
-	# TODO: Untested and needs refactoring!
-	$Options = @{
-		enable = 1
-		hour = $Hour
-		minute = $Minute
-		days = $Days
-		duration = $Timeout
-		volume = $Volume
-		fadeIn = $FadeIn
-		sound = $Sound
-		image = $Image
-		url = $Url
-		tz = $TimeZone
+	# TODO: Untested!
+	$Names = @{ # Names used in the request
+		Enable = 'enable'
+		Hour = 'hour'
+		Minute = 'minute'
+		Days = 'days'
+		Timeout = 'duration'
+		Volume = 'volume'
+		FadeIn = 'fadein'
+		Sound = 'source'
+		Image = 'image'
+		Url = 'url'
+		TimeZone = 'tz'
 	}
+	$Options = @{}
 	if ($Id -ne $null) {
 		$Options['id'] = $Id
+	}
+	foreach ($Name in $Names.Keys) {
+		# When modifying an existing alarm, send only the specified arguments, to not reset the others to default values.
+		if ($Id -eq $null -or $PSBoundParameters.ContainsKey($Name)) {
+			$Options[$Names[$Name]] = Get-Variable $Name -ValueOnly
+		}
 	}
 	(Blu-Invoke -Device $Device -Path Alarms -Options $Options).alarm
 }
