@@ -1513,9 +1513,20 @@ for the older T 777:
 - `AnalogBypass`
 - `EARS`
 
-It is not known which value is used for "Stereo". To find it, select it on the
-device and ask for the current value, or send `Main.ListeningMode+` repeatedly
-to go through all that are available for the current source.
+There is no separate value for "Stereo", it depends on the source. This is from
+a reply by @soft79, for a T 758, in [issue
+1](https://github.com/albertony/blushell/issues/1):
+
+- `None` when the source is stereo (PCM).
+- `StereoDownmix` when the source is multichannel. With `None` all of the
+  channels are played instead, which is what "Direct" is.
+
+This fits with the manual for T 778, which says that multichannel recordings are
+played as "Stereo Downmix" in this mode. `Main.Audio.Channels?` can probably be
+used to find out what the current source is, on T 778 it was `2/0.0` for stereo.
+
+To see which values are available for the current source, send
+`Main.ListeningMode+` repeatedly.
 
 The default listening mode for each type of input signal can also be changed,
 for example with `Main.ListeningMode.PCM.Stereo` and
