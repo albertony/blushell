@@ -108,6 +108,7 @@ function Blu-Invoke()
 				# return the XmlElement representing the document element.
 				# In addition: If it is a simple element, with no attributes, and only a single XmlText
 				# child node, then return the textual value as a plain string instead of the element!
+				# Functions that read from a response that can be either must use -RawResponse, see Blu-Sleep.
 				# Alt 1:
 				#$Properties = $_ | Get-Member -MemberType Property
 				#if ($Properties.Count -eq 1 -and $Properties[0].Name = '#text') {
@@ -570,7 +571,9 @@ function Blu-Radios()
 	# Request without service parameter defaults to "service=TuneIn".
 	# With service=Capture we get other enabled/connected inputs, this request
 	# is performed from separate method: Blu-Sources.
-	(Blu-Invoke -Device $Device -Path RadioBrowse).item
+	Blu-Invoke -Device $Device -Path RadioBrowse | ForEach-Object {
+		$_.SelectNodes("item") # Not $_.item, since that is a built-in property of XmlElement when there are no items.
+	}
 }
 function Blu-RadioPresets()
 {
@@ -627,7 +630,9 @@ function Blu-Sources()
 	# Request with option service=Capture returns enabled/connected inputs.
 	# Requests without service parameter defaults to "service=TuneIn", this request
 	# is performed from separate method: Blu-Radios.
-	(Blu-Invoke -Device $Device -Path RadioBrowse -Options @{ service = 'Capture' }).item
+	Blu-Invoke -Device $Device -Path RadioBrowse -Options @{ service = 'Capture' } | ForEach-Object {
+		$_.SelectNodes("item") # Not $_.item, since that is a built-in property of XmlElement when there are no items.
+	}
 }
 function Blu-Playlists()
 {
