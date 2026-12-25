@@ -173,6 +173,67 @@ function Blu-Status()
 }
 
 #
+# Player identifiers (most of them from status endpoints)
+#
+
+function Blu-Device()
+{
+	[CmdletBinding(SupportsShouldProcess=$True)]
+	param(
+		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
+		[ValidateNotNullorEmpty()]
+		[string] $Device = $Device
+	)
+	(Blu-SyncStatus -Device $Device).id
+}
+function Blu-PlayerName()
+{
+	[CmdletBinding(SupportsShouldProcess=$True)]
+	param(
+		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
+		[ValidateNotNullorEmpty()]
+		[string] $Device = $Device
+	)
+	# This is the name of the player itself, also known as the room name. If it is in a group, then see
+	# Blu-PlayerGroupName and Blu-PlayerZoneName for the name of that. They can be the same, e.g. in a stereo pair.
+	# TODO: Can be updated as well, but have not implemented that here yet.
+	(Blu-SyncStatus -Device $Device).name
+}
+function Blu-PlayerModel()
+{
+	[CmdletBinding(SupportsShouldProcess=$True)]
+	param(
+		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
+		[ValidateNotNullorEmpty()]
+		[string] $Device = $Device
+	)
+	(Blu-SyncStatus -Device $Device).model
+}
+function Blu-PlayerModelName()
+{
+	[CmdletBinding(SupportsShouldProcess=$True)]
+	param(
+		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
+		[ValidateNotNullorEmpty()]
+		[string] $Device = $Device
+	)
+	# For the primary player (master) in a stereo pair this is "Stereo Pair", use Blu-PlayerModel to see which product it is.
+	(Blu-SyncStatus -Device $Device).modelName
+}
+function Blu-Version()
+{
+	[CmdletBinding(SupportsShouldProcess=$True)]
+	param(
+		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
+		[ValidateNotNullorEmpty()]
+		[string] $Device = $Device
+	)
+	# The BluOS version number is included in the SyncStatus output, but also returned by a dedicated endpoint.
+	Blu-Invoke -Device $Device -Path GitVersion
+	#(Blu-SyncStatus -Device $Device).version
+}
+
+#
 # Playback
 #
 
@@ -414,7 +475,7 @@ function Blu-VolumeSetPercent()
 		[string] $Device = $Device,
 		[Parameter(Mandatory=$True)]
 		[ValidateRange(0, 100)] [byte] $Value, # Percent of configured available volume range for the player
-		[switch] $TellSlaves
+		[switch] $TellSlaves # Also change the secondary players (slaves) in a multi-player group
 	)
 	Blu-Invoke -Device $Device -Path Volume -Options @{ level = $Value; tell_slaves = [int]$TellSlaves.IsPresent }
 }
@@ -427,7 +488,7 @@ function Blu-VolumeSetDb()
 		[string] $Device = $Device,
 		[Parameter(Mandatory=$True)]
 		[ValidateRange(-90, 0)] [int16] $Value, # Limited by configured available volume range for the player, widest possible depends on the model, e.g. -90 to 0 for PULSE FLEX 2i.
-		[switch] $TellSlaves
+		[switch] $TellSlaves # Also change the secondary players (slaves) in a multi-player group
 	)
 	Blu-Invoke -Device $Device -Path Volume -Options @{ abs_db = $Value; tell_slaves = [int]$TellSlaves.IsPresent }
 }
@@ -439,7 +500,7 @@ function Blu-VolumeAdjust()
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
 		[int16] $Value = 2, # Relative value in dB, negative is decrease, positive is increase.
-		[switch] $TellSlaves
+		[switch] $TellSlaves # Also change the secondary players (slaves) in a multi-player group
 	)
 	Blu-Invoke -Device $Device -Path Volume -Options @{ db = $Value; tell_slaves = [int]$TellSlaves.IsPresent }
 }
@@ -451,7 +512,7 @@ function Blu-VolumeMute()
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
 		[switch] $Unmute,
-		[switch] $TellSlaves
+		[switch] $TellSlaves # Also change the secondary players (slaves) in a multi-player group
 	)
 	Blu-Invoke -Device $Device -Path Volume -Options @{ mute = [int]!$Unmute.IsPresent; tell_slaves = [int]$TellSlaves.IsPresent }
 }
@@ -507,7 +568,35 @@ function Blu-Shuffle()
 #
 # Player grouping
 #
+# A group has one primary player (master), and one or more secondary players (slaves).
+# Argument Device is the primary player, since it represents the entire group.
+#
+# There are two kinds of groups: Ordinary multi-player groups, and fixed groups such as a stereo pair,
+# which are called zones in the API. All groups have a group name, but only fixed groups have a zone name.
+#
 
+function Blu-PlayerGroupName()
+{
+	[CmdletBinding(SupportsShouldProcess=$True)]
+	param(
+		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
+		[ValidateNotNullorEmpty()]
+		[string] $Device = $Device
+	)
+	# Only the primary player (master) returns the name, there is no output for other players.
+	(Blu-SyncStatus -Device $Device).group
+}
+function Blu-PlayerZoneName()
+{
+	[CmdletBinding(SupportsShouldProcess=$True)]
+	param(
+		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
+		[ValidateNotNullorEmpty()]
+		[string] $Device = $Device
+	)
+	# Only the primary player (master) in a fixed group returns the name, there is no output for other players.
+	(Blu-SyncStatus -Device $Device).zone
+}
 function Blu-PlayerGroupAdd()
 {
 	[CmdletBinding(SupportsShouldProcess=$True)]
@@ -515,11 +604,11 @@ function Blu-PlayerGroupAdd()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		[string] $GroupName,
+		[string] $GroupName, # Default is a name generated from the names of the players
 		[Parameter(Mandatory=$True)]
-		[string] $SlaveIP,
-		[ValidateSet('MultiPlayer', 'StereoPair', 'HomeTheater')] [string] $GroupType,
-		[string] $SlaveType = 'right'
+		[string] $SlaveIP, # Address of the secondary player (slave) to add. To add an entire stereo pair, use the address of its primary player (master).
+		[ValidateSet('MultiPlayer', 'StereoPair', 'HomeTheater')] [string] $GroupType, # MultiPlayer is default and creates an ordinary group, the others create a fixed group (zone).
+		[string] $SlaveType = 'right' # Side of the secondary player (slave) in a stereo pair, the primary player (master) gets the other one
 	)
 	$Options = @{ slave = $SlaveIP }
 	if ($GroupName) {
@@ -548,7 +637,7 @@ function Blu-PlayerGroupRemove()
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
 		[Parameter(Mandatory=$True)]
-		[string] $SlaveIP
+		[string] $SlaveIP # Address of the secondary player (slave) to remove. If it is the secondary player in a stereo pair, the pair is split up.
 	)
 	Blu-Invoke -Device $Device -Path RemoveSlave -Options @{ slave = $SlaveIP } | Out-Null
 }
@@ -833,34 +922,19 @@ function Blu-Diagnostics()
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device
 	)
-	Blu-Invoke -Device $Device -Path diag -Options @{ print = 1 } -WebApi
+	# The response is a web page, which is normally also valid XML. Return only the text, with each
+	# line as a separate string, so that it can be searched with Select-String.
+	Blu-Invoke -Device $Device -Path diag -Options @{ print = 1 } -WebApi | ForEach-Object { # Skipped when there is no response, e.g. with -WhatIf
+		$Page = if ($_ -is [System.Xml.XmlNode]) { $_.OuterXml } else { $_ }
+		$Text = $Page -replace '<b>', "`n" -replace '<[^>]+>' # Start each heading on a new line, and remove all other tags
+		[System.Net.WebUtility]::HtmlDecode($Text).Trim() -split '\r?\n'
+	}
 }
 
 #
 # Other Player functionality
 #
 
-function Blu-RoomName()
-{
-	[CmdletBinding(SupportsShouldProcess=$True)]
-	param(
-		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
-		[ValidateNotNullorEmpty()]
-		[string] $Device = $Device
-	)
-	# TODO: Can be updated as well, but have not implemented that here yet.
-	(Blu-SyncStatus -Device $Device).name
-}
-function Blu-ModelName()
-{
-	[CmdletBinding(SupportsShouldProcess=$True)]
-	param(
-		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
-		[ValidateNotNullorEmpty()]
-		[string] $Device = $Device
-	)
-	(Blu-SyncStatus -Device $Device).modelName
-}
 function Blu-Audiomodes()
 {
 	[CmdletBinding(SupportsShouldProcess=$True)]
