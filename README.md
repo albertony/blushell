@@ -644,6 +644,18 @@ response, and it must be URL encoded:
   "Favorite". Alternatively, optional parameter `withContextMenuItems` can be
   set to value `1` to include the actions for every item in the same response.
 
+The format of the keys depends on the BluOS version, so always use the value
+from a response from the same player. An example is the albums in a search
+result: `/Albums?service=Qobuz&expr=miles` in older versions, and
+`Tidal:Album/%2FAlbums%3Fexpr=abc&service=Tidal` in version 4.18.26, where a key
+in the older format gives status 400.
+
+When searching a music service, such as Tidal, the response is a menu with
+artists, albums, songs and playlists, where `browseKey` gets the results. When
+searching TuneIn, the response contains the results, grouped in `category`
+elements. With parameter `q` but no `key`, the response is a menu with the
+services that can be searched.
+
 Other attributes contain a request that can be sent as it is:
 
 - `playURL` : Plays the item, normally replacing the contents of the play queue.
@@ -769,6 +781,11 @@ attributes `key`, if there is one, and `URL` in parameters `key` and `url`.
 Items with `type` set to `audio` can be played, by using the value of `URL` in
 parameter `url` of [/Play](#play).
 
+To search for radio stations, set parameter `expr` to the search string. The
+results can be grouped in `category` elements, which is the case for TuneIn.
+Service `Airable`, which is called Radio in the official app, also has parameter
+`c` with value `station` or `podcast`.
+
 With `service=Capture` the response contains the inputs that are currently
 available, such as Bluetooth and optical, and some other sources, such as
 Spotify. They can also be played with [/Play](#play), using the value of `URL`,
@@ -854,27 +871,41 @@ For /Songs one can specify attribute `playlistid` to list all songs in a
 specified playlist, or `albumid` to list all songs in an album. The songs in a
 playlist saved on the player are listed by specifying its name in `playlist`.
 
-Parameter `expr` can be used to search, and `start` and `end` to get a specific
-part of a long list. When the response does not contain everything, an element
-`nextlink` contains the request for the next part.
+To search, set parameter `expr` to the search string, for example
+`/Albums?service=Tidal&expr=abc`. The same can be done with
+[/Playlists](#playlists).
+
+Parameters `start` and `end` can be used to get a specific part of a long list.
+When the response does not contain everything, an element `nextlink` contains
+the request for the next part.
+
+The response has an element `art` for each artist, `album` for each album, and
+`song` for each song.
 
 ### /Search
 
-To perform a generic search, specify parameter `expr` with the search string as
-value. It will search local music by default, but to search other services add
+This is not available in newer versions, e.g. in version 4.18.26 the response is
+status 404, although [/Services](#services) may still list it. Instead, use
+[/Artists, /Albums and /Songs](#artists-albums-and-songs) or
+[/Playlists](#playlists) to search for one type at a time, or
+[/Browse](#browse) to search any service.
+
+In older versions, it performs a generic search for the string in parameter
+`expr`. It will search local music by default, but to search other services add
 parameter `service` (e.g. service=Tidal). The response contains search results,
 grouped on artist, album and song.
 
 Sample [default response](Samples/Search_expr_Bon.xml),
 [service=Tidal response](Samples/Search_Tidal_expr_Bon.xml).
 
-Another way of searching is through [/Browse](#browse).
-
 ### /RadioSearch
 
-To search for radio stations, using a similar syntax as [/Search](#search):
-Parameter `expr` with the search string, and `service` to identify the
-service - here TuneIn is the default service.
+This is not available in newer versions, e.g. in version 4.18.26 the response is
+status 404. Instead, use [/RadioBrowse](#radiobrowse) with parameter `expr`.
+
+In older versions, it searches for radio stations, using a similar syntax as
+[/Search](#search): Parameter `expr` with the search string, and `service` to
+identify the service - here TuneIn is the default service.
 
 Sample [response](Samples/RadioSearch_expr_Bon.xml).
 
@@ -1071,6 +1102,9 @@ music and stations.
 
 Endpoint /ui/Configuration lists the available screens, with the address of each
 of them.
+
+Endpoint /ui/Search with parameter `q` set to the search string is what the
+official app uses for searching in newer versions.
 
 Endpoint /ui/clearUsageHistory with parameter `queued` or `stations` set to `1`
 clears the recently played music or stations. This is from

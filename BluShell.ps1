@@ -739,10 +739,16 @@ function Blu-Search()
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
 		[Parameter(Mandatory=$True)] $Query,
-		$Service = "LocalMusic"
+		$Service = "LocalMusic",
+		[Parameter(Mandatory=$True)]
+		[ValidateSet('Artists', 'Albums', 'Songs', 'Playlists')] $Type
 	)
-	# Request without service parameter defaults to "service=LocalMusic"
-	Blu-Invoke -Device $Device -Path Search -Options @{ expr = $Query; service = $Service }
+	# There is a separate request for each type, in older versions there was also a single
+	# request Search. Returns only the first part when there are many results.
+	$TypeCaseSensitive = (Get-Variable "Type").Attributes.ValidValues -eq $Type | Select-Object -First 1
+	Blu-Invoke -Device $Device -Path $TypeCaseSensitive -Options @{ expr = $Query; service = $Service } | ForEach-Object { # Skipped when there is no response, e.g. with -WhatIf
+		$_.SelectNodes("*[not(self::nextlink)]") # Element nextlink is the request for the next part.
+	}
 }
 function Blu-RadioSearch()
 {
@@ -754,8 +760,11 @@ function Blu-RadioSearch()
 		[Parameter(Mandatory=$True)] $Query,
 		$Service = "TuneIn"
 	)
-	# Request without service parameter defaults to "service=TuneIn"
-	(Blu-Invoke -Device $Device -Path RadioSearch -Options @{ expr = $Query; service = $Service }).item
+	# Request without service parameter defaults to "service=TuneIn". In older versions
+	# there was a separate request RadioSearch for this.
+	Blu-Invoke -Device $Device -Path RadioBrowse -Options @{ expr = $Query; service = $Service } | ForEach-Object { # Skipped when there is no response, e.g. with -WhatIf
+		$_.SelectNodes("//item") # Including items grouped in categories.
+	}
 }
 function Blu-Genres()
 {
