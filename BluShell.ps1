@@ -68,15 +68,28 @@ function Blu-Invoke()
 		$PathAndQuery = $PathAndQuery.Remove($PathAndQuery.Length - 1)
 	}
 	$ApiUrl = "http://${Device}:$(if($WebApi){${WebApiPort}}else{${RestApiPort}})"
-	Write-Verbose "Invoke-RestMethod ${ApiUrl}/${PathAndQuery} -Method ${Method}$(if($Headers){" -Headers $($Headers | ConvertTo-Json -Compress)"})$(if($Body){" -Body $($Body | ConvertTo-Json -Compress)"})"
+	Write-Verbose "Invoke-WebRequest ${ApiUrl}/${PathAndQuery} -Method ${Method}$(if($Headers){" -Headers $($Headers | ConvertTo-Json -Compress)"})$(if($Body){" -Body $($Body | ConvertTo-Json -Compress)"})"
 	if ($PSCmdlet.ShouldProcess("${Device} ${Method} request ${PathAndQuery}", 'Invoke')) {
-		$Response = Invoke-RestMethod "${ApiUrl}/${PathAndQuery}" -Method $Method -Headers $Headers -Body $Body
+		# Not using Invoke-RestMethod, because before PowerShell 7.4 it assumes ISO-8859-1 when the
+		# response header does not specify the encoding, but responses are always UTF-8.
+		#$Response = Invoke-RestMethod "${ApiUrl}/${PathAndQuery}" -Method $Method -Headers $Headers -Body $Body
+		$ProgressPreference = 'SilentlyContinue' # Avoid the progress bar for each request that Invoke-WebRequest shows, in contrast to Invoke-RestMethod. Only applies within this function, so no need to reset it.
+		$WebResponse = Invoke-WebRequest "${ApiUrl}/${PathAndQuery}" -Method $Method -Headers $Headers -Body $Body -UseBasicParsing
 		if (!$?) { return } # The request failed, and the error has already been reported
-		if ($Response -is [System.Xml.XmlDocument]) { # Expecing XML from REST API, but not from Web API ($WebApi)
-			Write-Verbose $Response.OuterXml
+		$ContentType = $WebResponse.Headers.'Content-Type'
+		if ($ContentType) {
+			# Note that Invoke-WebRequest already logs this in a verbose message "received 251-byte response of content type application/xml"
+			Write-Verbose "Response content type header indicates ${ContentType}"
+		} else {
+			Write-Verbose "Response content type header missing"
+		}
+		$TextResponse = [System.Text.Encoding]::UTF8.GetString($WebResponse.RawContentStream.ToArray())
+		$XmlResponse = $TextResponse -as [xml]
+		if ($XmlResponse.DocumentElement) { # Expecting XML from REST API, but not from Web API ($WebApi)
+			Write-Verbose "Response was successfully parsed as XML:`n${TextResponse}"
 			if ($RawResponse) {
 				# Return entire response as is, i.e. typically a complete XmlDocument object.
-				$Response
+				$XmlResponse
 			} else {
 				# Instead of returning the complete XmlDocument object, including the xml prolog element,
 				# return the XmlElement representing the document element.
@@ -86,16 +99,17 @@ function Blu-Invoke()
 				#$Properties = $_ | Get-Member -MemberType Property
 				#if ($Properties.Count -eq 1 -and $Properties[0].Name = '#text') {
 				# Alt 2:
-				#if ($Response.DocumentElement.Attributes.Count -eq 0 -and $Response.DocumentElement.ChildNodes.Count -eq 1 -and $Response.DocumentElement.ChildNodes[0].Name -eq '#text') {
+				#if ($XmlResponse.DocumentElement.Attributes.Count -eq 0 -and $XmlResponse.DocumentElement.ChildNodes.Count -eq 1 -and $XmlResponse.DocumentElement.ChildNodes[0].Name -eq '#text') {
 				# Alt 3:
-				if ($Response.DocumentElement.Attributes.Count -eq 0 -and $Response.DocumentElement.ChildNodes.Count -eq 1 -and $Response.DocumentElement.ChildNodes[0] -is [System.Xml.XmlText]) {
-					$Response.DocumentElement.ChildNodes[0].Value
+				if ($XmlResponse.DocumentElement.Attributes.Count -eq 0 -and $XmlResponse.DocumentElement.ChildNodes.Count -eq 1 -and $XmlResponse.DocumentElement.ChildNodes[0] -is [System.Xml.XmlText]) {
+					$XmlResponse.DocumentElement.ChildNodes[0].Value
 				} else {
-					$Response.DocumentElement
+					$XmlResponse.DocumentElement
 				}
 			}
 		} else {
-			$Response
+			Write-Verbose "Response could not be parsed as XML and will be treated as plain text:`n${TextResponse}"
+			$TextResponse
 		}
 	}
 }

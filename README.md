@@ -44,6 +44,12 @@ The BluOS devices serve a REST API on port number 11000. Most operations can be
 performed with HTTP Get requests, some very few require HTTP Post. Responses are
 XML.
 
+The encoding is UTF-8, which is specified in the XML declaration, but often not
+in the `Content-Type` header. PowerShell before version 7.4, including Windows
+PowerShell, then assumes ISO-8859-1, and gets special characters wrong. See
+`Blu-Invoke` in [BluShell.ps1](BluShell.ps1) for how to handle it in all
+versions.
+
 Devices with more than one player use a separate port number for each of them.
 According to the official documentation this is only NAD CI 580, where the four
 players use port 11000, 11010, 11020 and 11030.
