@@ -37,18 +37,12 @@ function Blu-Invoke()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		
 		[string] $Path,
-		
 		[hashtable] $Options,
-		
 		[ValidateSet('Get', 'Post', 'Delete')]
 		[string] $Method = 'Get',
-		
 		[hashtable] $Headers,
-		
 		[switch] $WebApi, # Use Web API endpoint instead of the default REST API endpoint
-
 		[switch] $RawResponse
 	)
 	#$PathAndQuery = [uri]::EscapeUriString($Path).Replace("+", "%2B").Replace("#", "%23") # Additional escaping for '+' and '#' characters (but not sure if necessary), Uri escapes everything else for us (including %20 for space).
@@ -127,7 +121,6 @@ function Blu-Status()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		
 		[Nullable[uint32]] $Timeout,
 		[string] $ETag
 	)
@@ -197,10 +190,8 @@ function Blu-PlayUrl()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		
 		[Parameter(Mandatory=$True)]
 		$Url,
-		
 		[switch] $LegacyApi
 	)
 	# To play a custom stream url directly.
@@ -221,7 +212,7 @@ function Blu-PlayUrl()
 		Blu-Invoke -Device $Device -Path playurl -Options @{ url = $Url } -Method Post -WebApi
 	} else {
 		Blu-Invoke -Device $Device -Path Play -Options @{ url = $Url }
-	}	
+	}
 }
 function Blu-Resume()
 {
@@ -242,15 +233,11 @@ function Blu-Pause()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		
 		[switch] $Toggle
 	)
-	if ($Toggle)
-	{
+	if ($Toggle) {
 		Blu-Invoke -Device $Device -Path Pause -Options @{ toggle = 1 }
-	}
-	else
-	{
+	} else {
 		Blu-Invoke -Device $Device -Path Pause
 	}
 }
@@ -357,7 +344,6 @@ function Blu-PlayqueueSave()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		
 		[Parameter(Mandatory=$True)]
 		[string] $Name
 	)
@@ -441,7 +427,6 @@ function Blu-Repeat()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		
 		[ValidateSet('Playqueue', 'Track', 'Off')] $Mode
 	)
 	# Argument Mode is optional, default is to return current state.
@@ -464,7 +449,6 @@ function Blu-Shuffle()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		
 		[ValidateSet('Off', 'On')] $Mode
 	)
 	# Argument Mode is optional, default is to return current state.
@@ -568,7 +552,6 @@ function Blu-RadioPresets()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		
 		$Service = "TuneIn"
 	)
 	# TODO: We just want the individual items, not the strange category elements, but as plain "objects"!
@@ -583,13 +566,10 @@ function Blu-RadioAddPreset()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-
 		[Parameter(Mandatory=$True)]
 		$Name,
-
 		[Parameter(Mandatory=$True)]
 		$Url,
-		
 		$Service = "TuneIn"
 	)
 	# Add custom stream URL as a radio preset (custom station) in TuneIn.
@@ -603,7 +583,6 @@ function Blu-RadioDeletePreset()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-	
 		$Service = "TuneIn"
 	)
 	# TODO: Seems there is a RadioDeletePreset request, but have not yet found out
@@ -654,7 +633,6 @@ function Blu-SwitchToPreset()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		
 		[Parameter(Mandatory=$True)]
 		[byte] $Id
 	)
@@ -672,7 +650,6 @@ function Blu-SwitchToPlaylist()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-
 		[Parameter(Mandatory=$True)]
 		[string] $Name
 	)
@@ -704,9 +681,9 @@ function Blu-SwitchSource()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		
 		[Parameter(Mandatory=$True)]
-		[ValidateSet('Optical', 'Bluetooth', 'Spotify', 'RadioParadise')] [string] $Source
+		[ValidateSet('Optical', 'Bluetooth', 'Spotify', 'RadioParadise')]
+		[string] $Source
 	)
 	if ($Source -eq "Optical") {
 		$Options = @{ inputTypeIndex = 'spdif-1' } # First optical input. Requires BluOS 4.2.0 or newer. Not using the url, because it depends on the model.
@@ -729,7 +706,6 @@ function Blu-Search()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		
 		[Parameter(Mandatory=$True)] $Query,
 		$Service = "LocalMusic"
 	)
@@ -743,7 +719,6 @@ function Blu-RadioSearch()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		
 		[Parameter(Mandatory=$True)] $Query,
 		$Service = "TuneIn"
 	)
@@ -837,7 +812,6 @@ function Blu-BluetoothSetting()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		
 		[ValidateSet('manual', 'automatic', 'guest', 'off')] [string] $Mode
 	)
 	# Argument Mode is optional, default is to return current state.
@@ -847,9 +821,10 @@ function Blu-BluetoothSetting()
 		$State = $Modes.IndexOf($ModeCaseSensitive)
 		Blu-Invoke -Device $Device -Path audiomodes -Options @{ bluetoothAutoplay = $State } -Method Post | Out-Null
 	}
-	$CurrentState = (Blu-Audiomodes -Device $Device).bluetoothAutoplay
-	if ($null -ne $CurrentState) { # Missing if the player does not have this setting, or when there is no response, e.g. with -WhatIf
-		$Modes[$CurrentState]
+	Blu-Invoke -Device $Device -Path Settings -Options @{ id = 'capture' } | ForEach-Object {
+		$_.SelectNodes('//setting[@name="bluetoothAutoplay"]') # Nothing if the player does not have this setting.
+	} | ForEach-Object {
+		$Modes[$_.GetAttribute('value')]
 	}
 }
 function Blu-OutputMode()
@@ -859,14 +834,17 @@ function Blu-OutputMode()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		
 		[ValidateSet('default', 'left', 'right', 'mono')] [string] $Mode # Mono is only for players where the default is stereo output.
 	)
 	# Argument Mode is optional, default is to return current state.
 	if ($Mode) {
 		Blu-Invoke -Device $Device -Path audiomodes -Options @{ channelMode = $Mode.ToLower() } -Method Post | Out-Null
 	}
-	(Blu-Audiomodes -Device $Device).channelMode # Empty if the setting is not available, e.g. in a stereo pair.
+	Blu-Invoke -Device $Device -Path Settings -Options @{ id = 'audio' } | ForEach-Object {
+		$_.SelectNodes('//setting[@name="channelMode"]') # Nothing if the setting is not available, e.g. in a stereo pair.
+	} | ForEach-Object {
+		$_.GetAttribute('value')
+	}
 }
 function Blu-Brightness()
 {
@@ -875,7 +853,7 @@ function Blu-Brightness()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		
+		[Parameter(Mandatory=$True)]
 		[ValidateSet('default', 'dim', 'off')]
 		[string] $Brightness
 	)
@@ -888,7 +866,6 @@ function Blu-Sleep()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-
 		[switch] $Set
 	)
 	# To change sleep time, it must be invoked with argument -Set, and for each
@@ -916,12 +893,12 @@ function Blu-AlarmSet()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		
 		[Nullable[uint32]] $Id, # Id of existing alarm to modify, skip if creating new!
 		$Enable = 1, # 1 for enabled, 0 for disabled. Default is 1 also when modifying an existing alarm, so specify 0 to keep it disabled!
 		$Hour = 8,
 		$Minute = 30,
-		[ValidatePattern('^[01]{7}$')] [string] $Days = "0000000", # Bit string representing weekdays (SMTWTFS)
+		[ValidatePattern('^[01]{7}$')]
+		[string] $Days = "0000000", # Bit string representing weekdays (SMTWTFS)
 		$Timeout = 0, # Minutes of alarm before turning off, 0 means never.
 		$Volume = 25, # Volume in percent
 		$FadeIn = 0, # 0 or 1
@@ -929,7 +906,8 @@ function Blu-AlarmSet()
 		$Image = "img/cover.png",
 		$Url = "undefined", # Address of the alarm sound, e.g. Spotify:play. Values of URL from the list must be decoded first, with [uri]::UnescapeDataString()
 		$TimeZone = "Europe/Oslo",
-		[ValidatePattern('^([01][0-9]|2[0-3])[0-5][0-9]$')] [string] $End # Time of day to stop, e.g. 1730. Replaces Timeout, and makes it a schedule instead of an alarm.
+		[ValidatePattern('^([01][0-9]|2[0-3])[0-5][0-9]$')]
+		[string] $End # Time of day to stop, e.g. 1730. Replaces Timeout, and makes it a schedule instead of an alarm.
 	)
 	$Names = @{ # Names used in the request
 		Enable = 'enable'
@@ -970,7 +948,6 @@ function Blu-AlarmDelete()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		
 		[Parameter(Mandatory=$True)]
 		$Id
 	)
@@ -993,7 +970,6 @@ function Blu-Reboot()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		
 		[switch] $Force
 	)
 	# Reboot the player device. An interactive configuration prompt will be

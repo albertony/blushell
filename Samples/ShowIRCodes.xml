@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<IRCodes test="test">
+  <code>
+    <key>KEY_PLAYPAUSE</key>
+    <value>0x860e18</value>
+  </code>
+  <code>
+    <key>KEY_VOLUMEUP</key>
+    <value>0x860e16</value>
+  </code>
+  <code>
+    <key>KEY_VOLUMEDOWN</key>
+    <value>0x860e17</value>
+  </code>
+  <code>
+    <key>KEY_F20</key>
+    <value>0x860e9b</value>
+  </code>
+</IRCodes>

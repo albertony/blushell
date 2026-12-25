@@ -971,6 +971,10 @@ Some of the most useful parts of the response:
 - `zone` : The name of the group, if it is a fixed group. The primary player
   then has attribute `zoneMaster` with value `true`, and the secondary players
   `zoneSlave`.
+- `channelMode` : The channel of the player in a fixed group, e.g. `left`, where
+  `channelName` is the name to show. The primary player also has an element
+  `zoneSlave` for each secondary player, with the same attributes. In a stereo
+  pair `modelName` of the primary player is "Stereo Pair".
 - `zoneOptions` : The channel modes that can be used in [/AddSlave](#addslave).
 - `externalSource` : The inputs that can be used in
   [/ExternalSource](#externalsource).
@@ -988,7 +992,8 @@ A lot of API details can be found by inspecting this!
 Adding parameter `expand` with value 1 adds more details.
 
 Parameter `id` can be used to get a specific page, e.g. `audio`, `player`, or
-`capture` for the inputs. The official app also sends parameter `schemaVersion`,
+`capture` for the inputs. A `menuGroup` element without any content is a separate
+page, with its own `id`. The official app also sends parameter `schemaVersion`,
 with value `35` in version 4.18.1. Others use the number that the player returns
 from [/SyncStatus](#syncstatus).
 
@@ -1222,6 +1227,11 @@ send the new value.
   in steps of 0.5. Seen on POWERNODE.
 - `eq-dirac` : Selects Dirac Live filter, where value `0` is off. Seen on NAD
   C 3050 with BluOS module.
+- `eq-frontrow` : [Front
+  Row](https://support.bluos.net/hc/en-us/articles/360039052454-What-is-Front-Row-Audio),
+  value is `ON` or `OFF`. Seen on PULSE FLEX (P130), and the article also mentions
+  PULSE 2i, PULSE MINI 2i and PULSE M. According to the article it cannot be
+  combined with tone controls.
 - `eq-upmix`, `eq-virt`, `eq-vlamp` and `eq-excursion2` : Surround Upmixer,
   Virtualizer, Volume Leveler and Deep Bass, value is `ON` or `OFF`. Seen on
   PULSE SOUNDBAR+.
@@ -1291,6 +1301,13 @@ current value, and for how to send the new value.
   C 700.
 - `centre` : Value is `ON` or `OFF`. Centre channel, seen on POWERNODE. This is
   one of the audio settings, so use `id=audio`.
+- `bluos_remote_enable` : Value is `ON` or `OFF`. Turns on control with the
+  [Bluesound RC1
+  remote](https://support.bluos.net/hc/en-us/articles/360039162273-Control-BluOS-Players-using-RC1-remote),
+  named "BluOS Remote" in the official app. Use `id=bluos_remote` for this and
+  the next one.
+- `bluos_remote_channel` : The IR channel for the RC1 remote, value between `0`
+  and `7`. The remote must be set to the same channel.
 
 This is not mentioned in the official documentation. It is based on what players
 return from /Settings.
@@ -1354,17 +1371,38 @@ In newer versions it is also possible with the REST API, see
 
 ### /ShowIRCodes
 
-Lists current IR remote configuration?
+Lists the infrared (IR) codes that the player has [learned from other remote
+controls](https://support.bluos.net/hc/en-us/articles/360039214453-Can-I-use-my-TV-remote-or-any-IR-remote-to-Control-BluOS-Players).
+Each `code` in the [response](Samples/ShowIRCodes.xml) has a `key`, which is the
+name of a function, e.g. `KEY_VOLUMEUP`, and a `value`, which is the IR code as
+a hexadecimal number, e.g. `0x860e16`. The names, and the format of the codes,
+are the same as in Linux. This means that some of the names say nothing about the
+function, e.g. `KEY_F20` is "Optical Input".
 
-TODO: Still unknown. It is not mentioned in the official documentation, and not
-used by version 4.18.1 of the official app.
+The official app has this under "IR Learning", which is a page in the web user
+interface: `http://<device_address>/triggercfg`, with parameters `noheader=1`
+and `playnum=1`. The address is from [/Settings](#settings) with `id=ir_remote`.
+
+This is not mentioned in the official documentation, and not used by version
+4.18.1 of the official app.
 
 ### /LastScanCode
 
-IR remote related?
+Returns the last IR code that the player has received, as a decimal number in
+element `lastscancode`. It can be from any remote control, also one that the
+player does not use. For example, `65557` is `0x10015`, which is the power button
+of a Sony TV.
 
-TODO: Still unknown. It is not mentioned in the official documentation, and not
-used by version 4.18.1 of the official app.
+PowerShell example which returns it as a hexadecimal number, the same as in
+[/ShowIRCodes](#showircodes):
+
+```powershell
+$Code = (Invoke-RestMethod -Uri '192.168.0.123:11000/LastScanCode').lastscancode
+'0x{0:x}' -f [long]$Code
+```
+
+This is not mentioned in the official documentation, and not used by version
+4.18.1 of the official app.
 
 ### /Doorbell
 
