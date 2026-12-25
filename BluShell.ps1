@@ -74,8 +74,14 @@ function Blu-Invoke()
 		# response header does not specify the encoding, but responses are always UTF-8.
 		#$Response = Invoke-RestMethod "${ApiUrl}/${PathAndQuery}" -Method $Method -Headers $Headers -Body $Body
 		$ProgressPreference = 'SilentlyContinue' # Avoid the progress bar for each request that Invoke-WebRequest shows, in contrast to Invoke-RestMethod. Only applies within this function, so no need to reset it.
-		$WebResponse = Invoke-WebRequest "${ApiUrl}/${PathAndQuery}" -Method $Method -Headers $Headers -Body $Body -UseBasicParsing
-		if (!$?) { return } # The request failed, and the error has already been reported
+		try {
+			$WebResponse = Invoke-WebRequest "${ApiUrl}/${PathAndQuery}" -Method $Method -Headers $Headers -Body $Body -UseBasicParsing -ErrorAction Stop
+		} catch {
+			# The request failed, e.g. with "404 page not found" or because there is no connection.
+			$Message = "$_".Trim()
+			Write-Error -Message "Error from ${Device} on request ${PathAndQuery}: ${Message}" -Exception $_.Exception
+			return
+		}
 		$ContentType = $WebResponse.Headers.'Content-Type'
 		if ($ContentType) {
 			# Note that Invoke-WebRequest already logs this in a verbose message "received 251-byte response of content type application/xml"
@@ -87,6 +93,13 @@ function Blu-Invoke()
 		$XmlResponse = $TextResponse -as [xml]
 		if ($XmlResponse.DocumentElement) { # Expecting XML from REST API, but not from Web API ($WebApi)
 			Write-Verbose "Response was successfully parsed as XML:`n${TextResponse}"
+			if ($XmlResponse.DocumentElement.LocalName -eq 'error') {
+				# Many errors are returned as a normal response, with the message directly in the element,
+				# e.g. "<error>no collection</error>", or in child elements "message" and "detail".
+				$Message = ($XmlResponse.SelectNodes('//text()') | ForEach-Object { $_.Value.Trim() }) -join ': '
+				Write-Error "Error from ${Device} on request ${PathAndQuery}: ${Message}"
+				if (!$RawResponse) { return }
+			}
 			if ($RawResponse) {
 				# Return entire response as is, i.e. typically a complete XmlDocument object.
 				$XmlResponse

@@ -50,6 +50,11 @@ PowerShell, then assumes ISO-8859-1, and gets special characters wrong. See
 `Blu-Invoke` in [BluShell.ps1](BluShell.ps1) for how to handle it in all
 versions.
 
+A failed request is often answered with HTTP status 200, and an `error` element
+instead of the normal content. The message is either directly in the element,
+e.g. `<error>no collection</error>`, or in a child element `message`, sometimes
+followed by `detail`. Requests that do not exist are answered with status 404.
+
 Devices with more than one player use a separate port number for each of them.
 According to the official documentation this is only NAD CI 580, where the four
 players use port 11000, 11010, 11020 and 11030.
