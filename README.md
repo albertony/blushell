@@ -66,6 +66,13 @@ some of the pages have been replaced by a web app, which builds its pages from
 [/diag](#diag). This was seen on PULSE FLEX 2i and PULSE FLEX (P130) in December
 2026.
 
+In newer versions some requests are redirected to other ports, so a client must
+follow redirects. In version 4.18.26, [/Settings](#settings) is redirected to
+port 11001, and requests for the local library to port 11004, for example
+[/Songs](#artists-albums-and-songs) to `/library/v1/Songs`. The official app
+also uses /redirectToCp, which redirects to the page on port 80 that is
+specified in parameter `href`, for example `/diagnostics`.
+
 The IP address of the devices can be found in the official app, under settings
 and Diagnostics, or by [discovery](#discovery).
 
@@ -85,8 +92,9 @@ on the local network:
 
 - mDNS (also known as Bonjour or Zeroconf), where players are announced as
   service `_musc._tcp`. The additional players of a device with more than one,
-  such as NAD CI 580, are announced as `_musp._tcp`. This is also the way to
-  find the port number of each of them.
+  such as NAD CI 580, are announced as `_musp._tcp`, and the secondary player
+  (slave) in a pair as `_musz._tcp`. This is also the way to find the port
+  number of each of them.
 - Lenbrook Service Discovery Protocol (LSDP), which uses broadcast on UDP port
   11430, and was made for networks where the multicast traffic of mDNS does not
   work. Players broadcast an announcement about once every minute, and respond
@@ -126,6 +134,106 @@ The official desktop application uses shorter timeouts: 15 seconds for /Status
 and 10 seconds for /SyncStatus. It does not send "If-None-Match" headers, which
 is what is normally used together with entity tags. Tidal does use them, and it
 is implemented in [tidalshell](https://github.com/albertony/tidalshell).
+
+## Player status
+
+### /Status
+
+Gives the current status of the player. This is called frequently by the
+official applications to keep it up to date with any changes from other
+controllers.
+
+When players are [grouped](#player-groups), the primary player is the main
+player in the group. The secondary players are attached to the primary player.
+/Status response of the secondary players are copies of that of the primary
+player.
+
+This request supports [long polling](#long-polling). [/SyncStatus](#syncstatus)
+should be polled if only the name, volume and grouping status of a player is of
+interest. /Status should be polled if current playback status is needed.
+
+Some of the most useful elements in the response, according to the official
+documentation:
+
+- `state` : One of `play`, `pause`, `stop`, `stream`, `connecting`, etc. There
+  is no difference between `play` and `stream`.
+- `title1`, `title2` and `title3` : The lines of text to show in a user
+  interface. These should be used instead of `name`, `artist` and `album`. For
+  showing only two lines, there may also be a `twoline_title1` and
+  `twoline_title2`.
+- `secs` and `totlen` : Current position and total length, in seconds. Long
+  polling does not return when only the position changes, so clients must count
+  the seconds themselves.
+- `canSeek` : Value is 1 if the position can be changed with [/Play](#play).
+- `streamUrl` : If present, the play queue is not the source of what is
+  currently playing. This means that `song`, `shuffle` and `repeat` have no
+  relevance, and that `actions` must be used to skip, see [/Action](#action).
+- `song` : The position of the current item in the play queue.
+- `pid`, `prid` and `syncStat` : Identifies the current version of the response
+  from [/Playlist](#playlist), [/Presets](#presets) and
+  [/SyncStatus](#syncstatus), which only have to be requested again when the
+  value has changed.
+- `quality` : Either `cd`, `hd`, `dolbyAudio`, `mqa`, `mqaAuthored` or a number
+  which is the approximate bitrate. More details are in `streamFormat`.
+- `volume`, `db`, `mute`, `muteVolume` and `muteDb` : See [/Volume](#volume).
+- `groupName` and `groupVolume` : Only for the primary player in a group.
+- `sleep` : Number of minutes left of the [/Sleep](#sleep) timer.
+- `alarmsecondsremaining` : If playback was started by an alarm, the number of
+  seconds before it stops.
+- `battery` : For players with a battery pack, with attributes `level` (percent)
+  and `charging` (1 if charging).
+
+Sample [response](Samples/Status.xml),
+[response when stopped](Samples/Status_Stopped.xml),
+[response when paused](Samples/Status_Paused.xml),
+[response when playing](Samples/Status_Playing.xml).
+
+### /SyncStatus
+
+Used in combination with [/Status](#status) to keep multiple controllers synchronized.
+
+The synchronization is based on the number in attribute `syncStat`, which
+changes each time something else in the response changes. The same number is
+included in the response from /Status. This means that it is normally enough to
+use [long polling](#long-polling) on /Status, and then only request /SyncStatus
+when the number has changed. The exception is the volume of secondary players in
+a group. Their /Status is a copy from the primary player, so to follow the
+volume of each of them one has to use long polling on their /SyncStatus.
+
+Some of the most useful parts of the response:
+
+- `id`, `mac`, `brand` and `class` : Information about the player, where `id` is
+  the address and port number.
+- `name` : The name of the player, also known as the room name, see
+  [/Name](#name).
+- `model` and `modelName` : The model number and the name of the product, e.g.
+  `P125` and "PULSE FLEX 2i".
+- `version` : The BluOS version, e.g. `4.18.18`. Not included in older versions.
+- `schemaVersion` : The schema version of the software, see
+  [/Settings](#settings).
+- `volume`, `db`, `mute`, `muteVolume` and `muteDb` : See [/Volume](#volume).
+- `initialized` : Value is `false` if the player must be set up with the
+  official app before use.
+- `group`, `zone`, `slave`, `master` and others : The group that the player is
+  in, and which role it has there, see [group information](#group-information).
+- `zoneOptions` : The channel modes that can be used in [/AddSlave](#addslave).
+- `externalSource` : The inputs that can be used in
+  [/ExternalSource](#externalsource).
+- `audioPresetUrl` : Only present if the player has listening modes, see
+  [/audioPreset](#audiopreset).
+
+Sample [response](Samples/SyncStatus.xml).
+
+### /Version and /GitVersion
+
+/GitVersion returns the BluOS version number, e.g. `4.18.26`. Newer versions
+also include it in attribute `version` of the response from
+[/SyncStatus](#syncstatus). The official app uses /GitVersion when the version
+is not known from the [discovery](#discovery).
+
+/Version returns something else: In BluOS version 4.18.26 it is `v0.5.51`, and
+in version 4.8.7 it was `4.8.6`. It is probably the version of an internal
+component, such as the one that handles these requests, but that is a guess.
 
 ## Playback
 
@@ -365,10 +473,12 @@ If the volume is configured as fixed, then the current volume is reported as
 
 To control the volume for [player groups](#player-groups), you send the request
 to the primary player device and can also include the parameter `tell_slaves`
-set to value `0` or `1` depending if you want to control the volume for the
-entire group as a whole or not (default is `1` for fixed groups). The volume for
-secondary players in the group can be adjusted individually with a separate
-[/SlaveVolume](#slavevolume) endpoint.
+set to value `1` if you want to control the volume for the entire group as a
+whole, or `0` if not (default is `1` for fixed groups). The value probably only
+matters for multi-player groups, because the official app uses both `0` and `1`
+to control a fixed group as a whole. The volume for secondary players in the
+group can be adjusted individually with a separate [/SlaveVolume](#slavevolume)
+endpoint.
 
 The current volume in percent (`volume`) and dB (`db`, previously `outlevel`)
 can be retrieved from the [/SyncStatus](#syncstatus) and [/Status](#status)
@@ -499,114 +609,58 @@ only possible when `canMovePlayback` is `true` in the response from
 The request is not mentioned in the official documentation, but it is used by
 the official app and by [other projects](#other-projects).
 
-## Player groups
+## Presets
 
-BluOS supports grouping players in different modes:
+### /Presets
 
-- Multi-Player Group
-- Stereo Pair
-- Home Theater Group
+Returns list of all current presets. Players such as Bluesound Flex
+have physical buttons for 5 presets, but the API supports configuring
+up to 40 different presets that can be triggered with the /Preset
+request (see below).
 
-A group has one primary player, also known as main, and one or many secondary
-players, also known as slaves. The primary player represents the group, and
-most requests need to be directed to this, e.g. selecting the music source.
-But if such requests are sent to a secondary player instead, then they will
-automatically be proxied to the primary player.
+Attribute `prid` identifies the current version of the list. It is also included
+in the response from [/Status](#status), so that can be used to detect changes.
 
-In the official app there are two main roads to creating a group:
+Sample [response](Samples/Presets.xml).
 
-- Quick create multi-player group from the player drawer, either
-by clicking `+` symbol on players to add to current player's group,
-or by clicking the "Group all" button. These will always be
-multi-player groups, and they will get an auto-generated name as a
-combination of the individual names of the players. This is also referred
-to as standard multiroom grouping in official documentation.
-- Fixed groups menu, where you can select any of the supported
-group modes, get help configuring them (e.g. pick which one is left
-and which is right in a stereo pair, by playing a sound on each of them),
-and also give the group a custom name.
+### /Preset
 
-Note that each device can only be part of a single group at a time.
+Activates a preset (starts playback), identified by parameter `id`. According to
+the official documentation the value can also be `+1` for the next preset, and
+`-1` for the previous.
 
-Fixed groups are called "zone" in the [/SyncStatus](#syncstatus) response.
+Sample [response for playlist preset](Samples/Preset_playlist.xml)
+and [radio preset](Samples/Preset_radio.xml).
 
-### /AddSlave
+### /SetPreset
 
-This request is sent to a device that should serve as the primary player
-in a group, and a secondary player (slave) must be specified with its
-device address in parameter `slave`, or a comma-separated list of secondary
-players in parameter `slaves`.
+Without parameters it lists existing presets, identical to [/Presets](#presets).
 
-Optional parameter `port` (or `ports`) can be specified if any
-of the slave devices use a non-standard port number (other than the
-default 11000).
+To modify a preset the preset number must be specified in parameter `id`.
+If no other parameters are specified it will remove any existing presets with
+that identifier. To set a new preset the service must be specified in parameter
+`service` (e.g. `Capture`, or `Tidal`), and the BluOS specific reference must
+be specified in parameter `encoded_url` (for example for the preset to switch
+active source to Bluetooth, the url is "Capture:bluez:bluetooth"). A preset
+name must be specified in parameter `name`. Then there is an option to include
+a volume level, so that activating the preset also changes the volume, then the
+parameter `volume` must specify the volume in percent. There is also a
+parameter `image`.
 
-Optional parameter `group` can be specified to give the group a name,
-by default it will be generated from the names of the devices.
+The official app has some differences from this in version 4.18.1: It does not
+send `service` when setting a preset, but it sends `shuffle` with value `1` if
+the preset should be shuffled. When removing a preset it also sends `delete`
+with value `1`.
 
-The default is to create a multi-player group. To set up a stereo pair
-you must also specify parameters `channelMode` and `slaveChannelMode`,
-one of them with value `left` and the other one with value `right`.
-(Multi-player group have implicit value `default` for both
-`channelMode` and `slaveChannelMode`).
+In newer versions there seems to be another way to add a preset. In version
+4.18.26, the context menu of a radio station, see `contextMenuKey` in
+[/Browse](#browse), contains a request where the address is in parameter `url`
+instead of `encoded_url`, e.g. `TuneIn:s7016`. It also has `service`, `name` and
+`image`, but no `id`. According to [other projects](#other-projects) the preset
+then gets the first free number. This has not been tested.
 
-To set up a home theater group, specify parameters `channelMode` and
-`slaveChannelMode`, with values `front`, `side`, `side_left` or `side_right`.
-When grouping multiple secondary players with comma-separated `slaves`, you
-must specify a mode for each of them with a comma-separated value in
-`slaveChannelMode` as well. A home theater group requires a CINEMA, SOUNDBAR
-or POWERNODE device in front, i.e. configured with channel mode `front`, and
-this will typically be the primary device of the group. Then you can use a pair
-of for example FLEX devices as rear, configured with slave channel modes
-`side_left` and `side_right`, or you can use a POWERNODE stereo as rear,
-configured with slave channel mode `side`. You can also configure the listening
-position using parameter `distance` for distance from your listening position to
-the primary, and parameter `slaveDistance` for distance to the secondary, the
-latter a comma-separated list if more than one secondary. Distances are in meters,
-and may contain decimals, e.g. `1.2`.
-
-The channel modes supported by a player are listed by element `zoneOptions` in
-its response from [/SyncStatus](#syncstatus). For example `left`, `right`,
-`side_left` and `side_right` for PULSE FLEX 2i, and only `front` for PULSE
-SOUNDBAR+.
-
-The official app also uses this request to pair a wireless subwoofer with a
-player, with parameter `slaveChannelMode` set to `subwoofer` and `pairSlave` set
-to `1`.
-
-The [response](Samples/AddSlave.xml) contains the address and port numbers
-of slaves added. It can take some time before it is returned, the official app
-waits up to 5 minutes.
-
-### /SlaveVolume
-
-Volume is controlled via the primary device. The regular [/Volume](#volume)
-endpoint controls the volume for the player group as a whole by default. One can
-also control volumes of the devices individually, by using the
-[/Volume](#volume) endpoint with parameter `tell_slaves` set to value `0` to
-control the volume of the primary device, and then control volumes of specific
-secondary devices using a separate /SlaveVolume endpoint with parameter `slave`,
-and optionally `port`, as well as the same parameters to specify the volume
-value, such as `db`. Without any volume value, the response is the current
-volume of the secondary device, with attributes `min`, `max` and `step`.
-
-For a stereo pair this is the balance between the two devices. In the response
-from [/Settings](#settings) with `id=audio` it is setting `db`, with display name
-"Balance" and a value between `-10` and `10` in steps of 0.5. Attribute `url` is
-this endpoint with the address and port number of the secondary device, e.g.
-`/SlaveVolume?slave=192.168.0.124:11000`.
-
-### /RemoveSlave
-
-Removes a device from a group, and the entire group when there is only
-one device left in it. Required parameter `slave` or `slaves`, and
-optional parameter `port` or `ports`.
-
-According to the official documentation the primary player can be removed as
-well. If the group has three or more players, the remaining ones will form a new
-group.
-
-The [response](Samples/RemoveSlave.xml) contains the SyncStatus.
+In all variants the [response](Samples/Presets.xml) is the list of current
+presets, as also returned by [/Presets](#presets).
 
 ## Navigation
 
@@ -677,50 +731,6 @@ Samples:
 [/Browse?key=Qobuz:](Samples/Browse-key.xml)
 
 [/Browse?key=Qobuz:Search&q=miles](Samples/Browse-search.xml)
-
-### /Presets
-
-Returns list of all current presets. Players such as Bluesound Flex
-have physical buttons for 5 presets, but the API supports configuring
-up to 40 different presets that can be triggered with the /Preset
-request (see below).
-
-Attribute `prid` identifies the current version of the list. It is also included
-in the response from [/Status](#status), so that can be used to detect changes.
-
-Sample [response](Samples/Presets.xml).
-
-### /Preset
-
-Activates a preset (starts playback), identified by parameter `id`. According to
-the official documentation the value can also be `+1` for the next preset, and
-`-1` for the previous.
-
-Sample [response for playlist preset](Samples/Preset_playlist.xml)
-and [radio preset](Samples/Preset_radio.xml).
-
-### /SetPreset
-
-Without parameters it lists existing presets, identical to [/Presets](#presets).
-
-To modify a preset the preset number must be specified in parameter `id`.
-If no other parameters are specified it will remove any existing presets with
-that identifier. To set a new preset the service must be specified in parameter
-`service` (e.g. `Capture`, or `Tidal`), and the BluOS specific reference must
-be specified in parameter `encoded_url` (for example for the preset to switch
-active source to Bluetooth, the url is "Capture:bluez:bluetooth"). A preset
-name must be specified in parameter `name`. Then there is an option to include
-a volume level, so that activating the preset also changes the volume, then the
-parameter `volume` must specify the volume in percent. There is also a
-parameter `image`.
-
-The official app has some differences from this in version 4.18.1: It does not
-send `service` when setting a preset, but it sends `shuffle` with value `1` if
-the preset should be shuffled. When removing a preset it also sends `delete`
-with value `1`.
-
-In all variants the [response](Samples/Presets.xml) is the list of current
-presets, as also returned by [/Presets](#presets).
 
 ### /Playlists
 
@@ -815,39 +825,6 @@ Sample [default response](Samples/RadioBrowse.xml),
 [service=Capture response](Samples/RadioBrowse_service_Capture.xml) (from 2019),
 [service=TuneIn response](Samples/RadioBrowse_service_TuneIn.xml).
 
-### /RadioPresets
-
-This is not available in newer versions, e.g. in version 4.18.26 the response is
-the error `unknown channel "presets"`. Instead, use [/RadioBrowse](#radiobrowse)
-with parameter `url` set to `presets`.
-
-In older versions, it lists the favorites from a radio service, grouped by
-category. Parameter `service` is the name of the service, default is `TuneIn`.
-The items can be played in the same way as items from
-[/RadioBrowse](#radiobrowse). Note that this is something else than the
-[/Presets](#presets) of the player.
-
-Sample [default response](Samples/RadioPresets.xml),
-[service=TuneIn](Samples/RadioPresets_TuneIn.xml).
-
-### /RadioAddPreset
-
-Adds a custom stream url to the favorites in TuneIn, as a "Custom Station". The
-parameters are `name`, `url` and `service`, where the latter is set to `TuneIn`.
-Afterwards it is one of the favorites listed by [/RadioBrowse](#radiobrowse).
-
-In the official app this is a form in the TuneIn menu. In newer versions, e.g.
-version 4.18.26, the form uses /AddFavourite instead, with the same parameters,
-see [below](#addfavourite-and-deletefavourite). See also
-[url playback](#additional-notes-regarding-url-playback).
-
-### /RadioDeletePreset
-
-Seems to be the opposite of [/RadioAddPreset](#radioaddpreset), but it is
-unknown which parameters to use. It is not mentioned in the official
-documentation, and not used by version 4.18.1 of the official app. Instead, use
-[/DeleteFavourite](#addfavourite-and-deletefavourite).
-
 ### /AddFavourite and /DeleteFavourite
 
 Adds an item to the favorites of a service, or removes it. Parameter `service`
@@ -905,33 +882,6 @@ the request for the next part.
 The response has an element `art` for each artist, `album` for each album, and
 `song` for each song.
 
-### /Search
-
-This is not available in newer versions, e.g. in version 4.18.26 the response is
-status 404, although [/Services](#services) may still list it. Instead, use
-[/Artists, /Albums and /Songs](#artists-albums-and-songs) or
-[/Playlists](#playlists) to search for one type at a time, or
-[/Browse](#browse) to search any service.
-
-In older versions, it performs a generic search for the string in parameter
-`expr`. It will search local music by default, but to search other services add
-parameter `service` (e.g. service=Tidal). The response contains search results,
-grouped on artist, album and song.
-
-Sample [default response](Samples/Search_expr_Bon.xml),
-[service=Tidal response](Samples/Search_Tidal_expr_Bon.xml).
-
-### /RadioSearch
-
-This is not available in newer versions, e.g. in version 4.18.26 the response is
-status 404. Instead, use [/RadioBrowse](#radiobrowse) with parameter `expr`.
-
-In older versions, it searches for radio stations, using a similar syntax as
-[/Search](#search): Parameter `expr` with the search string, and `service` to
-identify the service - here TuneIn is the default service.
-
-Sample [response](Samples/RadioSearch_expr_Bon.xml).
-
 ### /Artwork
 
 Redirects to the image file representing an item, such as an artist, album,
@@ -960,204 +910,67 @@ format, is available with
 the value of `fn` from [/Songs](#artists-albums-and-songs). This is from [other
 projects](#other-projects).
 
-## Configuration
+### /Search
 
-### /Name
+This is not available in newer versions, e.g. in version 4.18.26 the response is
+status 404, although [/Services](#services) may still list it. Instead, use
+[/Artists, /Albums and /Songs](#artists-albums-and-songs) or
+[/Playlists](#playlists) to search for one type at a time, or
+[/Browse](#browse) to search any service.
 
-Request with parameter `set` with the new name as the value will set the name of
-the player - the "room name". This has been seen as an HTTP Post request, but
-the official app uses an HTTP Get request in version 4.18.1.
+In older versions, it performs a generic search for the string in parameter
+`expr`. It will search local music by default, but to search other services add
+parameter `service` (e.g. service=Tidal). The response contains search results,
+grouped on artist, album and song.
 
-### /Status
+Sample [default response](Samples/Search_expr_Bon.xml),
+[service=Tidal response](Samples/Search_Tidal_expr_Bon.xml).
 
-Gives the current status of the player. This is called frequently by the
-official applications to keep it up to date with any changes from other
-controllers.
+### /RadioSearch
 
-When players are grouped, the primary player is the main player in the group.
-The secondary players are attached to the primary player. /Status response of
-the secondary players are copies of that of the primary player.
+This is not available in newer versions, e.g. in version 4.18.26 the response is
+status 404. Instead, use [/RadioBrowse](#radiobrowse) with parameter `expr`.
 
-This request supports [long polling](#long-polling). [/SyncStatus](#syncstatus)
-should be polled if only the name, volume and grouping status of a player is of
-interest. /Status should be polled if current playback status is needed.
+In older versions, it searches for radio stations, using a similar syntax as
+[/Search](#search): Parameter `expr` with the search string, and `service` to
+identify the service - here TuneIn is the default service.
 
-Some of the most useful elements in the response, according to the official
-documentation:
+Sample [response](Samples/RadioSearch_expr_Bon.xml).
 
-- `state` : One of `play`, `pause`, `stop`, `stream`, `connecting`, etc. There
-  is no difference between `play` and `stream`.
-- `title1`, `title2` and `title3` : The lines of text to show in a user
-  interface. These should be used instead of `name`, `artist` and `album`. For
-  showing only two lines, there may also be a `twoline_title1` and
-  `twoline_title2`.
-- `secs` and `totlen` : Current position and total length, in seconds. Long
-  polling does not return when only the position changes, so clients must count
-  the seconds themselves.
-- `canSeek` : Value is 1 if the position can be changed with [/Play](#play).
-- `streamUrl` : If present, the play queue is not the source of what is
-  currently playing. This means that `song`, `shuffle` and `repeat` have no
-  relevance, and that `actions` must be used to skip, see [/Action](#action).
-- `song` : The position of the current item in the play queue.
-- `pid`, `prid` and `syncStat` : Identifies the current version of the response
-  from [/Playlist](#playlist), [/Presets](#presets) and
-  [/SyncStatus](#syncstatus), which only have to be requested again when the
-  value has changed.
-- `quality` : Either `cd`, `hd`, `dolbyAudio`, `mqa`, `mqaAuthored` or a number
-  which is the approximate bitrate. More details are in `streamFormat`.
-- `volume`, `db`, `mute`, `muteVolume` and `muteDb` : See [/Volume](#volume).
-- `groupName` and `groupVolume` : Only for the primary player in a group.
-- `sleep` : Number of minutes left of the [/Sleep](#sleep) timer.
-- `alarmsecondsremaining` : If playback was started by an alarm, the number of
-  seconds before it stops.
-- `battery` : For players with a battery pack, with attributes `level` (percent)
-  and `charging` (1 if charging).
+### /RadioPresets
 
-Sample [response](Samples/Status.xml),
-[response when stopped](Samples/Status_Stopped.xml),
-[response when paused](Samples/Status_Paused.xml),
-[response when playing](Samples/Status_Playing.xml).
+This is not available in newer versions, e.g. in version 4.18.26 the response is
+the error `unknown channel "presets"`. Instead, use [/RadioBrowse](#radiobrowse)
+with parameter `url` set to `presets`.
 
-### /SyncStatus
+In older versions, it lists the favorites from a radio service, grouped by
+category. Parameter `service` is the name of the service, default is `TuneIn`.
+The items can be played in the same way as items from
+[/RadioBrowse](#radiobrowse). Note that this is something else than the
+[/Presets](#presets) of the player.
 
-Used in combination with [/Status](#status) to keep multiple controllers synchronized.
+Sample [default response](Samples/RadioPresets.xml),
+[service=TuneIn](Samples/RadioPresets_TuneIn.xml).
 
-The synchronization is based on the number in attribute `syncStat`, which
-changes each time something else in the response changes. The same number is
-included in the response from /Status. This means that it is normally enough to
-use [long polling](#long-polling) on /Status, and then only request /SyncStatus
-when the number has changed. The exception is the volume of secondary players in
-a group. Their /Status is a copy from the primary player, so to follow the
-volume of each of them one has to use long polling on their /SyncStatus.
+### /RadioAddPreset
 
-Some of the most useful parts of the response:
+Adds a custom stream url to the favorites in TuneIn, as a "Custom Station". The
+parameters are `name`, `url` and `service`, where the latter is set to `TuneIn`.
+Afterwards it is one of the favorites listed by [/RadioBrowse](#radiobrowse).
 
-- `id`, `mac`, `name`, `brand`, `model`, `modelName` and `class` : Information
-  about the player, where `id` is the address and port number.
-- `version` : The BluOS version, e.g. `4.18.18`. Not included in older versions.
-- `schemaVersion` : The schema version of the software, see
-  [/Settings](#settings).
-- `volume`, `db`, `mute`, `muteVolume` and `muteDb` : See [/Volume](#volume).
-- `initialized` : Value is `false` if the player must be set up with the
-  official app before use.
-- `group` : The name of the group, if the player is in one.
-- `slave` : One element for each secondary player, if this is the primary
-  player.
-- `master` : The address of the primary player, if this is a secondary player.
-- `zone` : The name of the group, if it is a fixed group. The primary player
-  then has attribute `zoneMaster` with value `true`, and the secondary players
-  `zoneSlave`.
-- `channelMode` : The channel of the player in a fixed group, e.g. `left`, where
-  `channelName` is the name to show. The primary player also has an element
-  `zoneSlave` for each secondary player, with the same attributes. In a stereo
-  pair `modelName` of the primary player is "Stereo Pair".
-- `zoneOptions` : The channel modes that can be used in [/AddSlave](#addslave).
-- `externalSource` : The inputs that can be used in
-  [/ExternalSource](#externalsource).
-- `audioPresetUrl` : Only present if the player has listening modes, see
-  [/audioPreset](#audiopreset).
+In the official app this is a form in the TuneIn menu. In newer versions, e.g.
+version 4.18.26, the form uses /AddFavourite instead, with the same parameters,
+see [above](#addfavourite-and-deletefavourite). See also
+[url playback](#additional-notes-regarding-url-playback).
 
-Sample [response](Samples/SyncStatus.xml).
+### /RadioDeletePreset
 
-### /Settings
+Seems to be the opposite of [/RadioAddPreset](#radioaddpreset), but it is
+unknown which parameters to use. It is not mentioned in the official
+documentation, and not used by version 4.18.1 of the official app. Instead, use
+[/DeleteFavourite](#addfavourite-and-deletefavourite).
 
-Similar to [/Services](#services), this seems to return a more or less
-complete description of the navigation paths of settings in the user interface.
-A lot of API details can be found by inspecting this!
-
-Adding parameter `expand` with value 1 adds more details.
-
-Parameter `id` can be used to get a specific page, e.g. `audio`, `player`, or
-`capture` for the inputs. A `menuGroup` element without any content is a separate
-page, with its own `id`. The official app also sends parameter `schemaVersion`,
-with value `35` in version 4.18.1. Others use the number that the player returns
-from [/SyncStatus](#syncstatus).
-
-Each `setting` element describes a setting and its current value. This is the
-one for bass, with some of the attributes removed:
-
-```xml
-<setting name="eq-bass" displayName="Bass" class="range" value="0" url="/alsa_setting">
-  <value min="-6" max="6" step="0.5" units="dB"/>
-  <dependsOn name="eq-switch" value="ON"/>
-</setting>
-```
-
-- `url` is the endpoint to use for changing the setting. If it is missing, then
-  use the one from the `menuGroup` that the setting belongs to.
-- `name` is the name of the parameter for the new value.
-- `class` is the type of value: `boolean`, `list`, `range`, `dual-range` (two
-  values separated by comma), `text` or `button`.
-- `value` is the current value. The child elements with the same name describe
-  the valid values. In a `list` attribute `name` is the value to use, and
-  `displayName` is what to show in a user interface. Type `boolean` normally
-  means `ON` and `OFF`.
-- `dependsOn` means that the setting only applies when another setting has the
-  specified value.
-
-There is more than one way to send the new value. The official app sends an HTTP
-Post request with a JSON object, e.g. `{"eq-bass": 1.5}`. Some of the [other
-projects](#other-projects) send an HTTP Get request instead, with the value as a
-regular parameter, e.g. `/alsa_setting?eq-bass=1.5`. The response is normally
-empty, with status code 205 (Reset Content).
-
-PowerShell example which lists all audio settings with their current value:
-
-```powershell
-$Settings = Invoke-RestMethod -Uri '192.168.0.123:11000/Settings?id=audio'
-$Settings.SelectNodes('//setting') | ForEach-Object {
-    '{0} = {1}' -f $_.GetAttribute('name'), $_.GetAttribute('value')
-}
-```
-
-### /Version
-
-Returns the BluOS version number? However as of BluOS version 4.8.7 it returns
-version number 4.8.6...
-
-Newer versions include the BluOS version number in attribute `version` of the
-response from [/SyncStatus](#syncstatus). The official app uses a separate
-request /GitVersion.
-
-### /ui
-
-Web API endpoint /ui has some internal information in different sub paths. In
-newer versions this is what the official app uses to build most of its user
-interface.
-
-Endpoint /ui/Home with parameter `playnum` set to a player number value, e.g.
-`1`, gives details similar to [/Settings](#settings). In newer versions it
-contains what is shown on the home screen of the app, such as recently played
-music and stations.
-
-Endpoint /ui/Configuration lists the available screens, with the address of each
-of them.
-
-Endpoint /ui/Search with parameter `q` set to the search string is what the
-official app uses for searching in newer versions.
-
-Endpoint /ui/clearUsageHistory with parameter `queued` or `stations` set to `1`
-clears the recently played music or stations. This is from
-[bluos-companion](https://github.com/xperseguers/bluos-companion), and is not
-used by the official app.
-
-Endpoint /ui/reportServiceDuration takes parameter `playnum` set to a player
-number value, e.g. `1`.
-
-TODO: Still unknown what /ui/reportServiceDuration is for. It is not used by
-version 4.18.1 of the official app.
-
-The official app sends its requests for /ui to the REST API, and without
-`playnum`. The player can then redirect them to the Web API, with `playnum`. The
-app also sends HTTP headers `x-sovi-schema-version` and
-`x-sovi-ui-schema-version` telling what it supports (`35` and `7` in
-version 4.18.1).
-
-### /Sleep
-
-Sets the sleep timer, each request will cycle through the supported settings:
-15, 30, 45, 60, 90 minutes, and off. Response is the new setting in number of
-minutes, or empty if it is off. Current value can be found from [/Status](#status).
+## Alarms and sleep timer
 
 ### /Alarms
 
@@ -1225,6 +1038,281 @@ alarm is enabled, even if it was disabled before.
 Alarms can be deleted by including parameter `id` identifying the alarm entry and
 then parameter `delete` with value 1. Response is same as /Alarms; listing all
 current alarms.
+
+### /Sleep
+
+Sets the sleep timer, each request will cycle through the supported settings:
+15, 30, 45, 60, 90 minutes, and off. Response is the new setting in number of
+minutes, or empty if it is off. Current value can be found from [/Status](#status).
+
+## Player groups
+
+BluOS supports grouping players in different modes:
+
+- Multi-Player Group
+- Stereo Pair
+- Home Theater Group
+
+A group has one primary player, also known as main or master, and one or many
+secondary players, also known as slaves. The official documentation and app say
+primary and secondary, while the API uses master and slave in the names of
+requests, parameters and parts of the responses.
+
+The primary player represents the group, and most requests need to be directed
+to this, e.g. selecting the music source. But if such requests are sent to a
+secondary player instead, then they will automatically be proxied to the primary
+player.
+
+In the official app there are two main roads to creating a group:
+
+- Quick create multi-player group from the player drawer, either
+by clicking `+` symbol on players to add to current player's group,
+or by clicking the "Group all" button. These will always be
+multi-player groups, and they will get an auto-generated name as a
+combination of the individual names of the players, e.g. "Kitchen+Bedroom",
+or "Kitchen + 2" if there are more than two. This is also referred
+to as standard multiroom grouping in official documentation.
+- Fixed groups menu, where you can select any of the supported
+group modes, get help configuring them (e.g. pick which one is left
+and which is right in a stereo pair, by playing a sound on each of them),
+and also give the group a custom name.
+
+Note that each device can only be part of a single group at a time. The
+exception is that the official app can add a fixed group to a multi-player
+group, as if it was a single player. It then uses the address of the primary
+player in the fixed group.
+
+### Group information
+
+The response from [/SyncStatus](#syncstatus) describes the group that the player
+is in, where fixed groups are called "zone". There are several names in it:
+
+- `name` : The name of the player itself, also known as the room name, see
+  [/Name](#name).
+- `modelName` : The name of the product. For the primary player in a fixed group
+  it is the type of group instead, e.g. "Stereo Pair", and then only `model`
+  tells which product it is.
+- `group` : The name of the group, only for the primary player.
+- `zone` : The name of the fixed group, only for the primary player. The
+  official app shows this instead of `name`.
+
+For the primary player in a stereo pair, `name`, `group` and `zone` can all be
+the same. If the pair is part of a multi-player group, then `group` is probably
+the name of that group, and `zone` still the name of the pair. This has not been
+tested, but it is how the official app uses them.
+
+The following attributes and elements tell which role the player has. A player
+that is not in a group has none of them.
+
+| Type of group      | Primary player                   | Secondary player                |
+| ------------------ | -------------------------------- | ------------------------------- |
+| Multi-player group | `slave`                          | `master`                        |
+| Fixed group        | `zoneController` and `zoneSlave` | `managedZoneSlave` and `master` |
+
+- `slave` : One element for each secondary player in a multi-player group, with
+  its address (`id`) and `port`, and in newer versions also `name` and `model`.
+- `zoneSlave` : One element for each secondary player in a fixed group, with its
+  address (`id`), `port`, `modelName`, `channelMode` and `channelName`.
+- `master` : The address of the primary player, with attribute `port`.
+- `zoneController` and `managedZoneSlave` : Attributes with value `true`.
+
+Players in a fixed group also have some other attributes:
+
+- `channelMode` : The channel of the player, e.g. `left`, where `channelName` is
+  the name to show.
+- `zoneUngroup` : The request for removing the group, see
+  [/RemoveSlave](#removeslave). Only for the primary player.
+- `pairSlaveOnly` : Value is `true` for the secondary player in a stereo pair.
+  The official app does not let you select players that have this.
+
+The information about fixed groups is from a stereo pair with version 4.18.26.
+The official documentation has `zoneMaster` instead of `zoneController`, and an
+attribute `zoneSlave` instead of `managedZoneSlave`. That is probably how it is
+in older versions, since the official app has separate handling of fixed groups
+from before version 3.16.
+
+### /AddSlave
+
+This request is sent to a device that should serve as the primary player
+(master) in a group, and a secondary player (slave) must be specified with its
+device address in parameter `slave`, or a comma-separated list of secondary
+players in parameter `slaves`.
+
+Optional parameter `port` (or `ports`) can be specified if any
+of the slave devices use a non-standard port number (other than the
+default 11000).
+
+Optional parameter `group` can be specified to give the group a name,
+by default it will be generated from the names of the devices.
+
+The default is to create a multi-player group. To set up a stereo pair
+you must also specify parameters `channelMode` and `slaveChannelMode`,
+one of them with value `left` and the other one with value `right`.
+(Multi-player group have implicit value `default` for both
+`channelMode` and `slaveChannelMode`). The official app only sends this value,
+and a name in `group`, when it creates a multi-player group as a fixed group.
+
+To set up a home theater group, specify parameters `channelMode` and
+`slaveChannelMode`, with values `front`, `side`, `side_left` or `side_right`.
+When grouping multiple secondary players with comma-separated `slaves`, you
+must specify a mode for each of them with a comma-separated value in
+`slaveChannelMode` as well. A home theater group requires a CINEMA, SOUNDBAR
+or POWERNODE device in front, i.e. configured with channel mode `front`, and
+this will typically be the primary device of the group. Then you can use a pair
+of for example FLEX devices as rear, configured with slave channel modes
+`side_left` and `side_right`, or you can use a POWERNODE stereo as rear,
+configured with slave channel mode `side`. You can also configure the listening
+position using parameter `distance` for distance from your listening position to
+the primary, and parameter `slaveDistance` for distance to the secondary, the
+latter a comma-separated list if more than one secondary. Distances are in meters,
+and may contain decimals, e.g. `1.2`.
+
+The channel modes supported by a player are listed by element `zoneOptions` in
+its response from [/SyncStatus](#syncstatus). For example `left`, `right`,
+`side_left` and `side_right` for PULSE FLEX 2i, and only `front` for PULSE
+SOUNDBAR+.
+
+The official app also uses this request to pair a wireless subwoofer with a
+player, with parameter `slaveChannelMode` set to `subwoofer` and `pairSlave` set
+to `1`.
+
+The [response](Samples/AddSlave.xml) contains the address and port numbers
+of slaves added. It can take some time before it is returned, the official app
+waits up to 5 minutes.
+
+### /SlaveVolume
+
+Volume is controlled via the primary device. The regular [/Volume](#volume)
+endpoint controls the volume for the player group as a whole by default. One can
+also control volumes of the devices individually, by using the
+[/Volume](#volume) endpoint with parameter `tell_slaves` set to value `0` to
+control the volume of the primary device, and then control volumes of specific
+secondary devices using a separate /SlaveVolume endpoint with parameter `slave`,
+and optionally `port`, as well as the same parameters to specify the volume
+value, such as `db`. Without any volume value, the response is the current
+volume of the secondary device, with attributes `min`, `max` and `step`.
+
+For a stereo pair this is the balance between the two devices. In the response
+from [/Settings](#settings) with `id=audio` it is setting `db`, with display name
+"Balance" and a value between `-10` and `10` in steps of 0.5. Attribute `url` is
+this endpoint with the address and port number of the secondary device, e.g.
+`/SlaveVolume?slave=192.168.0.124:11000`.
+
+### /RemoveSlave
+
+Removes a device from a group, and the entire group when there is only
+one device left in it. Required parameter `slave` or `slaves`, and
+optional parameter `port` or `ports`.
+
+According to the official documentation the primary player can be removed as
+well. If the group has three or more players, the remaining ones will form a new
+group. This has been seen to fail with the error "Cannot move input source" when
+the primary player was playing from one of its inputs. The official app sends
+the request with parameter `force` set to `0`, and if it fails it asks for
+confirmation and sends it again with value `1`.
+
+The same request is used for fixed groups. This means that a stereo pair is
+split up if the address is that of its secondary player.
+
+For a fixed group, attribute `zoneUngroup` in the response from
+[/SyncStatus](#syncstatus) for the primary player is the complete request for
+removing the group, e.g. `/RemoveSlave?slaves=192.168.0.124&ports=11000`. The
+official app uses this to delete fixed groups.
+
+The [response](Samples/RemoveSlave.xml) contains the SyncStatus.
+
+## Configuration
+
+### /Name
+
+Request with parameter `set` with the new name as the value will set the name of
+the player - the "room name". This has been seen as an HTTP Post request, but
+the official app uses an HTTP Get request in version 4.18.1.
+
+### /Settings
+
+Similar to [/Services](#services), this seems to return a more or less
+complete description of the navigation paths of settings in the user interface.
+A lot of API details can be found by inspecting this!
+
+Adding parameter `expand` with value 1 adds more details.
+
+Parameter `id` can be used to get a specific page, e.g. `audio`, `player`, or
+`capture` for the inputs. A `menuGroup` element without any content is a separate
+page, with its own `id`. The official app also sends parameter `schemaVersion`,
+with value `35` in version 4.18.1. Others use the number that the player returns
+from [/SyncStatus](#syncstatus).
+
+Each `setting` element describes a setting and its current value. This is the
+one for bass, with some of the attributes removed:
+
+```xml
+<setting name="eq-bass" displayName="Bass" class="range" value="0" url="/alsa_setting">
+  <value min="-6" max="6" step="0.5" units="dB"/>
+  <dependsOn name="eq-switch" value="ON"/>
+</setting>
+```
+
+- `url` is the endpoint to use for changing the setting. If it is missing, then
+  use the one from the `menuGroup` that the setting belongs to.
+- `name` is the name of the parameter for the new value.
+- `class` is the type of value: `boolean`, `list`, `range`, `dual-range` (two
+  values separated by comma), `text` or `button`.
+- `value` is the current value. The child elements with the same name describe
+  the valid values. In a `list` attribute `name` is the value to use, and
+  `displayName` is what to show in a user interface. Type `boolean` normally
+  means `ON` and `OFF`.
+- `dependsOn` means that the setting only applies when another setting has the
+  specified value.
+
+There is more than one way to send the new value. The official app sends an HTTP
+Post request with a JSON object, e.g. `{"eq-bass": 1.5}`. Some of the [other
+projects](#other-projects) send an HTTP Get request instead, with the value as a
+regular parameter, e.g. `/alsa_setting?eq-bass=1.5`. The response is normally
+empty, with status code 205 (Reset Content).
+
+PowerShell example which lists all audio settings with their current value:
+
+```powershell
+$Settings = Invoke-RestMethod -Uri '192.168.0.123:11000/Settings?id=audio'
+$Settings.SelectNodes('//setting') | ForEach-Object {
+    '{0} = {1}' -f $_.GetAttribute('name'), $_.GetAttribute('value')
+}
+```
+
+### /ui
+
+Web API endpoint /ui has some internal information in different sub paths. In
+newer versions this is what the official app uses to build most of its user
+interface.
+
+Endpoint /ui/Home with parameter `playnum` set to a player number value, e.g.
+`1`, gives details similar to [/Settings](#settings). In newer versions it
+contains what is shown on the home screen of the app, such as recently played
+music and stations.
+
+Endpoint /ui/Configuration lists the available screens, with the address of each
+of them.
+
+Endpoint /ui/Search with parameter `q` set to the search string is what the
+official app uses for searching in newer versions.
+
+Endpoint /ui/clearUsageHistory with parameter `queued` or `stations` set to `1`
+clears the recently played music or stations. This is from
+[bluos-companion](https://github.com/xperseguers/bluos-companion), and is not
+used by the official app.
+
+Endpoint /ui/reportServiceDuration takes parameter `playnum` set to a player
+number value, e.g. `1`.
+
+TODO: Still unknown what /ui/reportServiceDuration is for. It is not used by
+version 4.18.1 of the official app.
+
+The official app sends its requests for /ui to the REST API, and without
+`playnum`. The player can then redirect them to the Web API, with `playnum`. The
+app also sends HTTP headers `x-sovi-schema-version` and
+`x-sovi-ui-schema-version` telling what it supports (`35` and `7` in
+version 4.18.1).
 
 ### /audiomodes
 
@@ -1418,24 +1506,6 @@ changed by HTTP Post requests to /AddShare, with parameters `sharename`,
 This is not mentioned in the official documentation, but it is used by the
 official app.
 
-### /captures
-
-Endpoint captures with parameters `playnum`, `device` and `action`.
-
-TODO: Still unknown what this is for. It is not mentioned in the official
-documentation, and not used by version 4.18.1 of the official app.
-
-### /update
-
-TODO: Still unknown what this is for. The official app checks for new versions
-of BluOS by opening a page in the web user interface,
-`http://<device_address>/upgrade`, with parameter `noheader=1`.
-
-### /UpdateDNS
-
-TODO: Still unknown what this is for. It is not mentioned in the official
-documentation, and not used by version 4.18.1 of the official app.
-
 ### /ledbrightness
 
 In newer versions the LED brightness is changed with [/setting](#setting) in the
@@ -1491,6 +1561,21 @@ Get request with parameter `play` set to integer 1 plays doorbell chimes. The
 response tells if it is enabled (`enable`), the `volume`, and which sound is
 used (`chime`).
 
+### /upgrade
+
+Checks if there is a new version of BluOS when parameter `upgrade` is set to
+`check`. The response is an element `upgrade`, with attributes `available`,
+`inProgress` and `version`, where the latter is the new version.
+
+NOTE: With value `this` or `all` it starts the upgrade instead. While that is
+running, the response from [/SyncStatus](#syncstatus) is an element
+`UpgradeStatusStage1` or `UpgradeStatusStage2`.
+
+This is not mentioned in the official documentation, but it is used by the
+official app and by [other projects](#other-projects). The app also opens a page
+in the web user interface, `http://<device_address>/upgrade`, with parameter
+`noheader=1`.
+
 ### /reboot
 
 Rebooting the player device is possible via the Web API, not the REST API.
@@ -1503,11 +1588,62 @@ non-interactive script etc.
 
 ### /diag
 
-The Web interface supplies an internal diagnostics log in text format, which can
-be retrieved with an HTTP Get request with parameter `print` set to integer 1
-(http://<device_address>/diag?print=1). Here you can dig into a huge amount of
-technical details, including details from the linux operating system (process list,
-mount points, logs).
+The Web interface supplies an internal diagnostics log, which can be retrieved
+with an HTTP Get request with parameter `print` set to integer 1
+(`http://<device_address>/diag?print=1`). Here you can dig into a huge amount of
+technical details, including details from the linux operating system (process
+list, mount points, logs).
+
+The log also contains most of the requests that the player receives, with the
+address of the sender, so it can be used to find out what the official app does.
+/Status and /SyncStatus are not included.
+
+The response is a web page, but it is also valid XML, so in PowerShell you get
+an XML object. Example which lists the requests in the log:
+
+```powershell
+$Page = Invoke-RestMethod -Uri '192.168.0.123/diag?print=1'
+$Page.html.InnerText -split '\r?\n' | Select-String '\] (GET|POST) /'
+```
+
+### Internal requests
+
+The log from [/diag](#diag) shows that the player also sends requests to itself,
+with `127.0.0.1` or `_internal_` as the address. Some of them are described
+here, for example [/RadioBrowse](#radiobrowse), while others seem to be for
+internal use only:
+
+- /update is sent each time /ui/Home is requested, see [/ui](#ui).
+- /UpdateDNS makes the player update its list of DNS servers. It is sent each
+  time the player has obtained or renewed its IP address from the DHCP server.
+- /BTPropertyChange is sent when something changes for Bluetooth, such as when
+  it starts or stops playing. For example
+  `/BTPropertyChange?type=CSR8675&adapter=true&connected=true&streaming=true`,
+  where `CSR8675` is the Bluetooth chip.
+- /Headphones tells if headphones are connected. Parameter `present` is `0` when
+  they are not.
+- /reload makes the player load a file again, after it has been copied from
+  another player, for example when the account for a music service has changed.
+  The parameters are `file`, `name` and `service`.
+- /StopIRRecording is sent each time /diag is requested. Most likely it ends "IR
+  Learning", see [/ShowIRCodes](#showircodes).
+- /ClientTracking and /QualityPlayed, both with parameter `clear` set to `1`,
+  are most likely for the [statistics
+  collection](https://support.bluos.net/hc/en-us/articles/360000447148-What-is-Statistics-Collection),
+  which can be turned off in the official app.
+
+This was seen in version 4.18.26, except for /Headphones, which is from a [log
+from version
+3.8.8](https://support1.bluesound.com/hc/en-us/community/posts/360044210113-Unifi-AP-HD-In-Wall-and-BlueSound).
+
+TODO: Still unknown what these do. They are not mentioned in the official
+documentation, and not used directly by version 4.18.1 of the official app:
+
+- /update, see above.
+- /hraenabled, which is on port 80. It is sent for example when Bluetooth starts
+  or stops playing.
+- /captures, with parameters `playnum`, `device` and `action`. It has not been
+  seen in the log.
 
 ## NAD devices
 
