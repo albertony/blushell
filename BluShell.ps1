@@ -857,7 +857,8 @@ function Blu-Brightness()
 		[ValidateSet('default', 'dim', 'off')]
 		[string] $Brightness
 	)
-	Blu-Invoke -Device $Device -Path ledbrightness -Options @{ brightness = $Brightness } -Method Post -WebApi
+	# In older versions there was a separate page for this in the web interface, ledbrightness.
+	Blu-Invoke -Device $Device -Path setting -Options @{ ledbrightness = $Brightness.ToLower() } | Out-Null
 }
 function Blu-Sleep()
 {

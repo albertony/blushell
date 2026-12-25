@@ -49,7 +49,11 @@ According to the official documentation this is only NAD CI 580, where the four
 players use port 11000, 11010, 11020 and 11030.
 
 On port 80 there is a basic web user interface, and some operations must be done
-with HTTP requests to this Web API instead of the REST API.
+with HTTP requests to this Web API instead of the REST API. In newer versions
+some of the pages have been replaced by a web app, which builds its pages from
+[/Settings](#settings) in the REST API, while others are still there, e.g.
+[/diag](#diag). This was seen on PULSE FLEX 2i and PULSE FLEX (P130) in December
+2026.
 
 The IP address of the devices can be found in the official app, under settings
 and Diagnostics, or by [discovery](#discovery).
@@ -1291,8 +1295,9 @@ Changes some other settings, most of them not related to audio. Use
 [/Settings](#settings) with `id=player` to get the available settings with their
 current value, and for how to send the new value.
 
-- `ledbrightness` : Value is `default`, `dim` or `off`. This is an alternative
-  to [/ledbrightness](#ledbrightness).
+- `ledbrightness` : Value is `default`, `dim` or `off`. Named "Indicator
+  brightness" in the official app. In older versions this was a page in the web
+  user interface, see [/ledbrightness](#ledbrightness).
 - `amplifierStandby` : Value is `ON` or `OFF`. Named "Amplifier Standby" in the
   official app. This is a setting, and not a command for entering
   [standby](#standby).
@@ -1358,16 +1363,16 @@ documentation, and not used by version 4.18.1 of the official app.
 
 ### /ledbrightness
 
-Adjusting the LED brightness setting is possible via the Web API, not the REST API.
-It is achieved by sending an HTTP Post request with parameter `brightness` with
-string value which is one of:
+In newer versions the LED brightness is changed with [/setting](#setting) in the
+REST API, and this page in the web user interface has been replaced by the web
+app.
+
+In older versions it is possible via the Web API. It is achieved by sending an
+HTTP Post request with parameter `brightness` with string value which is one of:
 
 - `default`
 - `dim`
 - `off`
-
-In newer versions it is also possible with the REST API, see
-[/setting](#setting).
 
 ### /ShowIRCodes
 
@@ -1382,6 +1387,7 @@ function, e.g. `KEY_F20` is "Optical Input".
 The official app has this under "IR Learning", which is a page in the web user
 interface: `http://<device_address>/triggercfg`, with parameters `noheader=1`
 and `playnum=1`. The address is from [/Settings](#settings) with `id=ir_remote`.
+In newer versions it opens the web app instead.
 
 This is not mentioned in the official documentation, and not used by version
 4.18.1 of the official app.
