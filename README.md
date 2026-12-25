@@ -150,6 +150,11 @@ identifier used in BluOS, e.g. `Capture:bluez:bluetooth` or
 /Songs response from Tidal service), see [Internal urls](#internal-urls). The
 value must be URL encoded.
 
+Together with `url` there can also be parameters `title` and `image`, with the
+name and the image address of a radio station. They are not mentioned in the
+official documentation, but players include them in attribute `playURL` of radio
+stations in the response from [/Browse](#browse).
+
 The [response](Samples/Play.xml) indicates the resulting state, which is also
 reported by [/Status](#status). On success the state should be `play`, or
 `stream` which means the same.
@@ -786,6 +791,11 @@ results can be grouped in `category` elements, which is the case for TuneIn.
 Service `Airable`, which is called Radio in the official app, also has parameter
 `c` with value `station` or `podcast`.
 
+To list the favorites in TuneIn, set parameter `url` to `presets`. Attribute
+`preset_id` identifies each favorite, see [/AddFavourite and
+/DeleteFavourite](#addfavourite-and-deletefavourite). The last item, with `type`
+set to `form`, is for [adding a custom stream url](#radioaddpreset).
+
 With `service=Capture` the response contains the inputs that are currently
 available, such as Bluetooth and optical, and some other sources, such as
 Spotify. They can also be played with [/Play](#play), using the value of `URL`,
@@ -807,10 +817,15 @@ Sample [default response](Samples/RadioBrowse.xml),
 
 ### /RadioPresets
 
-Lists the favorites from a radio service, grouped by category. Parameter
-`service` is the name of the service, default is `TuneIn`. The items can be
-played in the same way as items from [/RadioBrowse](#radiobrowse). Note that
-this is something else than the [/Presets](#presets) of the player.
+This is not available in newer versions, e.g. in version 4.18.26 the response is
+the error `unknown channel "presets"`. Instead, use [/RadioBrowse](#radiobrowse)
+with parameter `url` set to `presets`.
+
+In older versions, it lists the favorites from a radio service, grouped by
+category. Parameter `service` is the name of the service, default is `TuneIn`.
+The items can be played in the same way as items from
+[/RadioBrowse](#radiobrowse). Note that this is something else than the
+[/Presets](#presets) of the player.
 
 Sample [default response](Samples/RadioPresets.xml),
 [service=TuneIn](Samples/RadioPresets_TuneIn.xml).
@@ -819,17 +834,19 @@ Sample [default response](Samples/RadioPresets.xml),
 
 Adds a custom stream url to the favorites in TuneIn, as a "Custom Station". The
 parameters are `name`, `url` and `service`, where the latter is set to `TuneIn`.
-Afterwards it is included in the response from [/RadioPresets](#radiopresets).
+Afterwards it is one of the favorites listed by [/RadioBrowse](#radiobrowse).
 
-In the official app this is a form in the TuneIn menu. See also
+In the official app this is a form in the TuneIn menu. In newer versions, e.g.
+version 4.18.26, the form uses /AddFavourite instead, with the same parameters,
+see [below](#addfavourite-and-deletefavourite). See also
 [url playback](#additional-notes-regarding-url-playback).
 
 ### /RadioDeletePreset
 
-Seems to be the opposite of [/RadioAddPreset](#radioaddpreset).
-
-TODO: Still unknown which parameters to use. This is not mentioned in the
-official documentation, and not used by version 4.18.1 of the official app.
+Seems to be the opposite of [/RadioAddPreset](#radioaddpreset), but it is
+unknown which parameters to use. It is not mentioned in the official
+documentation, and not used by version 4.18.1 of the official app. Instead, use
+[/DeleteFavourite](#addfavourite-and-deletefavourite).
 
 ### /AddFavourite and /DeleteFavourite
 
@@ -839,12 +856,18 @@ streaming services this is e.g. `albumid`. For the local library
 (`service=LocalMusic`) it is `album` and `artist` for an album, `artist` for an
 artist, and `fn` for a song.
 
+For a radio station in TuneIn (`service=TuneIn`) it is `preset_id` when adding,
+but `id` when removing. The value is the same, e.g. `s7016`. To add a custom
+stream url, as a "Custom Station", it is `name` and `url` instead.
+
 The favorites are listed by [/Artists, /Albums and
 /Songs](#artists-albums-and-songs) with parameter `category` set to
-`FAVOURITES`.
+`FAVOURITES`. For TuneIn they are listed by [/RadioBrowse](#radiobrowse) with
+parameter `url` set to `presets`.
 
-The official documentation includes /AddFavourite in an example. The rest is
-from [other projects](#other-projects).
+The official documentation includes /AddFavourite in an example. The parameters
+for TuneIn are from the responses of players with version 4.18.26, and the rest
+is from [other projects](#other-projects).
 
 ### /Genres
 
@@ -912,11 +935,18 @@ Sample [response](Samples/RadioSearch_expr_Bon.xml).
 ### /Artwork
 
 Redirects to the image file representing an item, such as an artist, album,
-song, radio station. Parameter identifies the item, either `songid`, `albumid`,
-`artistid` or `playlistid`. According to the official documentation parameter
+song, radio station. Parameter `service` is the name of the service, and the
+item is identified by `songid`, `albumid`, `artistid` or `playlistid`. For the
+local library (`service=LocalMusic`) it is `album` and `artist` for an album,
+and `fn` for a song. According to the official documentation parameter
 `followRedirects` can be set to value `1` to avoid the redirect.
 
-Sample [response](Samples/Artwork.xml).
+There is normally no need to put this together manually, because `image` in
+other responses, such as [/Status](#status) and [/Browse](#browse), is a
+complete request. For radio stations it is normally the address of the image
+file itself.
+
+Sample [response](Samples/Artwork.xml) when there is no image.
 
 ### /Info
 

@@ -43,7 +43,8 @@ function Blu-Invoke()
 		[string] $Method = 'Get',
 		[hashtable] $Headers,
 		[switch] $WebApi, # Use Web API endpoint instead of the default REST API endpoint
-		[switch] $RawResponse
+		[switch] $RawResponse,
+		[string] $OutFile # Name of the file to create when the response is an image
 	)
 	#$PathAndQuery = [uri]::EscapeUriString($Path).Replace("+", "%2B").Replace("#", "%23") # Additional escaping for '+' and '#' characters (but not sure if necessary), Uri escapes everything else for us (including %20 for space).
 	$PathAndQuery = $Path
@@ -88,6 +89,12 @@ function Blu-Invoke()
 			Write-Verbose "Response content type header indicates ${ContentType}"
 		} else {
 			Write-Verbose "Response content type header missing"
+		}
+		if ($OutFile -and $ContentType -like 'image/*') {
+			$OutFile = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($OutFile) # Relative to the current location in PowerShell
+			[System.IO.File]::WriteAllBytes($OutFile, $WebResponse.RawContentStream.ToArray())
+			Write-Verbose "Response was saved to ${OutFile}"
+			return
 		}
 		$TextResponse = [System.Text.Encoding]::UTF8.GetString($WebResponse.RawContentStream.ToArray())
 		$XmlResponse = $TextResponse -as [xml]
@@ -585,8 +592,9 @@ function Blu-RadioPresets()
 		$Service = "TuneIn"
 	)
 	# TODO: We just want the individual items, not the strange category elements, but as plain "objects"!
-	Blu-Invoke -Device $Device -Path RadioPresets -Options @{ service = $Service } | ForEach-Object { # Skipped when there is no response, e.g. with -WhatIf
-		$_.SelectNodes("/radiotime/category/item")
+	# In older versions there was a separate request RadioPresets for this, now it returns an error.
+	Blu-Invoke -Device $Device -Path RadioBrowse -Options @{ url = 'presets'; service = $Service } | ForEach-Object { # Skipped when there is no response, e.g. with -WhatIf
+		$_.SelectNodes('//item[not(@type="form")]') # Not the form for adding a custom station, see Blu-RadioAddPreset.
 	}
 }
 function Blu-RadioAddPreset()
@@ -604,20 +612,22 @@ function Blu-RadioAddPreset()
 	)
 	# Add custom stream URL as a radio preset (custom station) in TuneIn.
 	# See also Blu-PlayUrl.
-	(Blu-Invoke -Device $Device -Path RadioAddPreset -Options @{ name = $Name; url = $Url; service = $Service }).favorite
+	# In older versions there was a separate request RadioAddPreset for this.
+	Blu-Invoke -Device $Device -Path AddFavourite -Options @{ name = $Name; url = $Url; service = $Service }
 }
 function Blu-RadioDeletePreset()
 {
-	[CmdletBinding()]
+	[CmdletBinding(SupportsShouldProcess=$True)]
 	param(
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
+		[Parameter(Mandatory=$True)]
+		[string] $Id, # Value of preset_id from Blu-RadioPresets, e.g. s6814
 		$Service = "TuneIn"
 	)
-	# TODO: Seems there is a RadioDeletePreset request, but have not yet found out
-	# what parameters to use to identify the preset to delete!
-	#(Blu-Invoke -Device $Device -Path RadioDeletePreset @{'name'=$Name; 'url'=$Url; 'service'=$Service}).favorite
+	# Seems there is also a RadioDeletePreset request, but have not found out what parameters to use.
+	Blu-Invoke -Device $Device -Path DeleteFavourite -Options @{ id = $Id; service = $Service }
 }
 function Blu-Sources()
 {
@@ -692,14 +702,26 @@ function Blu-SwitchToPlaylist()
 }
 function Blu-SwitchToRadio()
 {
-	[CmdletBinding()]
+	[CmdletBinding(SupportsShouldProcess=$True)]
 	param(
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
-		[string] $Device = $Device
+		[string] $Device = $Device,
+		[Parameter(Mandatory=$True)]
+		[string] $Url, # Value of URL from an item with type audio, e.g. TuneIn%3As6814
+		[string] $Title,
+		[string] $Image
 	)
-	# TODO:
-	#http://192.168.1.38:11000/RadioBrowse?service=TuneIn (TuneIn Radio)
+	# Plays a radio station. See Blu-RadioPresets and Blu-RadioSearch for finding one,
+	# and Blu-PlayUrl for playing a custom stream url.
+	$Options = @{ url = [System.Net.WebUtility]::UrlDecode($Url) } # The value of URL is already URL encoded, but Blu-Invoke also does that.
+	if ($Title) {
+		$Options['title'] = $Title
+	}
+	if ($Image) {
+		$Options['image'] = $Image
+	}
+	Blu-Invoke -Device $Device -Path Play -Options $Options
 }
 function Blu-SwitchSource()
 {
@@ -785,10 +807,23 @@ function Blu-Artwork()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		$Service = "LocalMusic"
+		[Parameter(Mandatory=$True)]
+		[string] $OutFile, # Name of the image file to create
+		$Service = "LocalMusic",
+		[string] $Artist, # Artist and album are for the local library, other services use the ids
+		[string] $Album,
+		[string] $SongId,
+		[string] $AlbumId,
+		[string] $ArtistId,
+		[string] $PlaylistId
 	)
-	# TODO
-	Blu-Invoke -Device $Device -Path Artwork -Options @{ service = $Service; artist = "?"; album = "?"}
+	$Options = @{ service = $Service }
+	foreach ($Name in 'artist', 'album', 'songid', 'albumid', 'artistid', 'playlistid') {
+		if ($PSBoundParameters.ContainsKey($Name)) {
+			$Options[$Name] = $PSBoundParameters[$Name]
+		}
+	}
+	Blu-Invoke -Device $Device -Path Artwork -Options $Options -OutFile $OutFile
 }
 function Blu-Diagnostics()
 {
