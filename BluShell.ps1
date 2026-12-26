@@ -47,7 +47,8 @@ function Blu-Invoke()
 		[string] $OutFile # Name of the file to create when the response is an image
 	)
 	#$PathAndQuery = [uri]::EscapeUriString($Path).Replace("+", "%2B").Replace("#", "%23") # Additional escaping for '+' and '#' characters (but not sure if necessary), Uri escapes everything else for us (including %20 for space).
-	$PathAndQuery = $Path
+	$PathAndQuery = $Path.TrimStart('/') # Requests returned by the player start with a slash, e.g. zoneUngroup from /SyncStatus and playURL from /Browse.
+	$Body = $null # Without this, a variable with the same name in the session would be used.
 	if ($Method.ToLower() -eq 'post') {
 		$Body = $Options
 	} elseif ($Options) {
@@ -55,7 +56,7 @@ function Blu-Invoke()
 		foreach ($param in $Options.GetEnumerator()) {
 			$PathAndQuery += [uri]::EscapeDataString($param.Key) + "="
 			if ($param.Value -is [array]) {
-				# Escape individual array items and then combine with comma ',' character (not escape the comma)
+				# Escape individual array items and then combine them with comma ',' character (not escaping the comma)
 				$EscapedValues = @()
 				foreach($paramValue in $param.Value) {
 					$EscapedValues += [uri]::EscapeDataString($paramValue)
@@ -487,7 +488,7 @@ function Blu-VolumeSetDb()
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
 		[Parameter(Mandatory=$True)]
-		[ValidateRange(-90, 0)] [int16] $Value, # Limited by configured available volume range for the player, widest possible depends on the model, e.g. -90 to 0 for PULSE FLEX 2i.
+		[ValidateRange(-90.0, 0.0)] [double] $Value, # Limited by configured available volume range for the player, widest possible depends on the model, e.g. -90 to 0 for PULSE FLEX 2i. Values above 0 are not allowed, even if e.g. NAD C 658 goes up to 12, because writing 20 instead of -20 would then give full volume.
 		[switch] $TellSlaves # Also change the secondary players (slaves) in a standard group
 	)
 	Blu-Invoke -Device $Device -Path Volume -Options @{ abs_db = $Value; tell_slaves = [int]$TellSlaves.IsPresent }
@@ -499,7 +500,7 @@ function Blu-VolumeAdjust()
 		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
-		[int16] $Value = 2, # Relative value in dB, negative is decrease, positive is increase.
+		[double] $Value = 2, # Relative value in dB, negative is decrease, positive is increase.
 		[switch] $TellSlaves # Also change the secondary players (slaves) in a standard group
 	)
 	Blu-Invoke -Device $Device -Path Volume -Options @{ db = $Value; tell_slaves = [int]$TellSlaves.IsPresent }
@@ -601,14 +602,21 @@ function Blu-PlayerGroupAdd()
 		[string] $Device = $Device,
 		[string] $GroupName, # Default is a name generated from the names of the players
 		[Parameter(Mandatory=$True)]
-		[string] $SlaveIP # Address of the secondary player (slave) to add. To add an entire fixed group, use the address of its primary player (master).
+		[string] $SlaveIP, # Address of the secondary player (slave) to add. To add an entire fixed group, use the address of its primary player (master).
+		[uint16] $SlavePort = 11000 # Different for the additional players of a device with more than one, such as NAD CI 580
 	)
 	# Only for standard groups, see Blu-PlayerFixedGroupCreate for fixed groups.
-	$Options = @{ slave = $SlaveIP }
+	$Options = @{ slave = $SlaveIP; port = $SlavePort }
 	if ($GroupName) {
 		$Options['group'] = $GroupName
 	}
-	Blu-Invoke -Device $Device -Path AddSlave -Options $Options
+	Blu-Invoke -Device $Device -Path AddSlave -Options $Options | ForEach-Object {
+		if (!$_.slave) {
+			# The response is an empty addSlave element when the player did not add anyone.
+			Write-Error "Error from ${Device} on request AddSlave: No player was added, maybe because ${Device} is a secondary player (slave) itself"
+		}
+		$_
+	}
 }
 function Blu-PlayerGroupRemove()
 {
@@ -618,11 +626,12 @@ function Blu-PlayerGroupRemove()
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
 		[Parameter(Mandatory=$True)]
-		[string] $SlaveIP # Address of the secondary player (slave) to remove. To remove an entire fixed group, use the address of its primary player (master).
+		[string] $SlaveIP, # Address of the secondary player (slave) to remove. To remove an entire fixed group, use the address of its primary player (master).
+		[uint16] $SlavePort = 11000 # Different for the additional players of a device with more than one, such as NAD CI 580
 	)
 	# Only for standard groups, see Blu-PlayerFixedGroupDelete for fixed groups. But the request is the same,
 	# so if this is the address of the secondary player in a stereo pair, then the pair is split up.
-	Blu-Invoke -Device $Device -Path RemoveSlave -Options @{ slave = $SlaveIP } | Out-Null
+	Blu-Invoke -Device $Device -Path RemoveSlave -Options @{ slave = $SlaveIP; port = $SlavePort } | Out-Null
 }
 function Blu-PlayerFixedGroupName()
 {
@@ -647,18 +656,24 @@ function Blu-PlayerFixedGroupCreate()
 		[string] $GroupName, # Default is a name generated from the names of the players
 		[Parameter(Mandatory=$True)]
 		[string[]] $SlaveIP, # Addresses of all the secondary players (slaves), since they cannot be added later. One for StereoPair, one or two (left and right) for HomeTheater.
+		[uint16[]] $SlavePort = @(11000) * $SlaveIP.Count, # One for each address, see Blu-PlayerGroupAdd
 		[ValidateSet('left', 'right')] [string] $SlaveChannel = 'right', # Only for StereoPair: Side of the secondary player (slave), the primary player (master) gets the other one
-		[double] $Distance, # Only for HomeTheater: Meters from the listening position to the primary player (master)
-		[double[]] $SlaveDistance # Only for HomeTheater: Meters from the listening position to each of the secondary players (slaves)
+		[ValidateRange(0.0, 8.0)] [double] $Distance = 1.6, # Only for HomeTheater: Meters from the listening position to the primary player (master)
+		[ValidateRange(0.0, 8.0)] [double[]] $SlaveDistance = @(1.6) * $SlaveIP.Count # Only for HomeTheater: Meters from the listening position to each of the secondary players (slaves)
 	)
 	# TODO: HomeTheater and MultiPlayer are untested, but the requests are the same as from the official app.
-	$Options = @{ slaves = $SlaveIP; ports = @($RestApiPort) * $SlaveIP.Count }
+	if ($SlavePort.Count -ne $SlaveIP.Count -or $SlaveDistance.Count -ne $SlaveIP.Count) {
+		Write-Error "SlavePort and SlaveDistance must have one value for each address in SlaveIP"
+		return
+	}
+	$Options = @{ slaves = $SlaveIP; ports = $SlavePort }
 	if ($GroupName) {
 		$Options['group'] = $GroupName
 	}
 	if ($GroupType -eq 'StereoPair') {
 		if ($SlaveIP.Count -gt 1) {
-			throw "StereoPair can only have one secondary player"
+			Write-Error "StereoPair can only have one secondary player"
+			return
 		}
 		if ($SlaveChannel -eq 'right') {
 			$Options['channelMode'] = 'left'
@@ -674,14 +689,11 @@ function Blu-PlayerFixedGroupCreate()
 		} elseif ($SlaveIP.Count -eq 2) {
 			$Options['slaveChannelMode'] = 'side_left', 'side_right'
 		} else {
-			throw "HomeTheater can only have one or two secondary players"
+			Write-Error "HomeTheater can only have one or two secondary players"
+			return
 		}
-		if ($PSBoundParameters.ContainsKey('Distance')) {
-			$Options['distance'] = $Distance
-		}
-		if ($PSBoundParameters.ContainsKey('SlaveDistance')) {
-			$Options['slaveDistance'] = $SlaveDistance
-		}
+		$Options['distance'] = $Distance
+		$Options['slaveDistance'] = $SlaveDistance
 	} else {
 		$Options['channelMode'] = 'default'
 		$Options['slaveChannelMode'] = @('default') * $SlaveIP.Count
@@ -696,9 +708,15 @@ function Blu-PlayerFixedGroupDelete()
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
 		[Parameter(Mandatory=$True)]
-		[string[]] $SlaveIP # Addresses of all the secondary players (slaves), i.e. (Blu-SyncStatus).zoneSlave.id
+		[string[]] $SlaveIP, # Addresses of all the secondary players (slaves), i.e. (Blu-SyncStatus).zoneSlave.id except for a wireless subwoofer
+		[uint16[]] $SlavePort = @(11000) * $SlaveIP.Count # One for each address, i.e. (Blu-SyncStatus).zoneSlave.port
 	)
-	Blu-Invoke -Device $Device -Path RemoveSlave -Options @{ slaves = $SlaveIP; ports = @($RestApiPort) * $SlaveIP.Count } | Out-Null
+	# The primary player (master) also returns the complete request, so this can be used instead: Blu-Invoke -Path (Blu-SyncStatus).zoneUngroup
+	if ($SlavePort.Count -ne $SlaveIP.Count) {
+		Write-Error "SlavePort must have one value for each address in SlaveIP"
+		return
+	}
+	Blu-Invoke -Device $Device -Path RemoveSlave -Options @{ slaves = $SlaveIP; ports = $SlavePort } | Out-Null
 }
 
 #

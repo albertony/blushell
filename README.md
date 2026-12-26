@@ -455,13 +455,14 @@ changed setting in percent, not in dB unit as when just requesting the current
 value.~~ The volume can also be set in dB scale to a value within the configured
 available volume range for the player with parameter `abs_db`, alternatively
 with parameter `db` and a relative value as a positive or negative number
-(typical value 2) which works similar to classical volume up/down buttons. The
-widest possible range depends on the model, e.g. -90 to 0 dB for PULSE FLEX 2i
-and PULSE FLEX (P130), -80 to 0 dB for NAD C 700 and -80 to 12 dB for NAD C 658.
-It can be limited with `volumeLimits` in [/audiomodes](#audiomodes), and the
-default may already be limited, e.g. to -65 to 0 dB for PULSE FLEX (P130). Both
-the widest and the configured range are in the response from
-[/Settings](#settings) with `id=audio`.
+(typical value 2) which works similar to classical volume up/down buttons. Both
+can have decimals, e.g. `abs_db=-20.5` or `db=0.5`. The widest possible range
+depends on the model, e.g. -90 to 0 dB for PULSE FLEX 2i and PULSE FLEX
+(P130), -80 to 0 dB for NAD C 700 and -80 to 12 dB for NAD C 658. It can be
+limited with `volumeLimits` in [/audiomodes](#audiomodes), and the default may
+already be limited, e.g. to -65 to 0 dB for PULSE FLEX (P130). Both the widest
+and the configured range are in the response from [/Settings](#settings) with
+`id=audio`.
 
 Mute can also be controlled using parameter `mute`, with value `1` to mute and
 `0` to unmute. (In version 1.7 of the official documentation the description of
@@ -474,11 +475,12 @@ If the volume is configured as fixed, then the current volume is reported as
 To control the volume for [player groups](#player-groups), you send the request
 to the primary player device and can also include the parameter `tell_slaves`
 set to value `1` if you want to control the volume for the entire group as a
-whole, or `0` if not (default is `1` for fixed groups). The value probably only
-matters for standard groups, because the official app uses both `0` and `1` to
-control a fixed group as a whole. The volume for secondary players in the group
-can be adjusted individually with a separate [/SlaveVolume](#slavevolume)
-endpoint.
+whole, or `0` if not (default is `1` only for fixed groups). The value probably
+only matters for standard groups, because the official app uses both `0` and `1`
+to control a fixed group as a whole. The volume of a secondary player in a
+standard group can be adjusted individually by sending the request to that
+player, with `tell_slaves` set to `0`. In a fixed group it can be adjusted with
+the separate [/SlaveVolume](#slavevolume) endpoint.
 
 The current volume in percent (`volume`) and dB (`db`, previously `outlevel`)
 can be retrieved from the [/SyncStatus](#syncstatus) and [/Status](#status)
@@ -1087,11 +1089,13 @@ to this, e.g. selecting the music source. But if such requests are sent to a
 secondary player instead, then they will automatically be proxied to the primary
 player.
 
-Note that each device can only be part of a single group at a time. The
+Note that each device is normally only part of a single group at a time. The
 exception is that a fixed group can be added to a standard group, as if it was a
 single player. The official app then uses the address of the primary player in
 the fixed group. According to the support article about fixed groups, a stereo
-pair cannot be part of another fixed group.
+pair cannot be part of another fixed group. The official app has no option for
+adding a standard group to another one, but the API does not prevent it, see
+[/AddSlave](#addslave).
 
 ### Group information
 
@@ -1126,6 +1130,8 @@ that is not in a group has none of them.
   address (`id`) and `port`, and in newer versions also `name` and `model`.
 - `zoneSlave` : One element for each secondary player in a fixed group, with its
   address (`id`), `port`, `modelName`, `channelMode` and `channelName`.
+  According to the code of the official app, a wireless subwoofer can also be
+  one of them, with `channelMode` set to `subwoofer`.
 - `master` : The address of the primary player, with attribute `port`.
 - `zoneController` and `managedZoneSlave` : Attributes with value `true`.
 
@@ -1151,9 +1157,10 @@ This request is sent to a device that should serve as the primary player
 device address in parameter `slave`, or a comma-separated list of secondary
 players in parameter `slaves`.
 
-Optional parameter `port` (or `ports`) can be specified if any
-of the slave devices use a non-standard port number (other than the
-default 11000).
+Optional parameter `port` is the port number of the secondary player, or `ports`
+is a comma-separated list with one for each of them. It is only needed when it
+is not the default 11000, e.g. for the additional players of NAD CI 580, but the
+official app always includes it.
 
 Optional parameter `group` can be specified to give the group a name,
 by default it will be generated from the names of the devices.
@@ -1175,6 +1182,17 @@ Standard groups have implicit value `default` for both parameters, but the
 official app only sends this value when it creates a fixed group. It also always
 includes a name in `group` for fixed groups, and never for standard groups.
 
+The result may not be what you expect when a player is already in a standard
+group. This has been seen in version 4.16.22:
+
+- Adding a secondary player moves it from its old group to the new one.
+- Adding a primary player places its entire group inside the new one, until it
+  is removed again. In the response from [/SyncStatus](#syncstatus) it then has
+  both `slave` and `master` elements, but its own secondary players are not
+  listed by the new primary player, and not shown in the official app.
+- Sending the request to a secondary player adds nothing, and the response is an
+  empty `addSlave` element.
+
 A home theater group has one device in front, for example CINEMA, SOUNDBAR or
 POWERNODE, and the official app always uses this as the primary player. All of
 the front channels come from this device, i.e. left and right, and with some
@@ -1191,7 +1209,8 @@ For home theater you can also configure the listening position using parameter
 parameter `slaveDistance` for distance to the secondary, the latter a
 comma-separated list if more than one secondary. Distances are in meters, and
 may contain decimals, e.g. `1.2`. In the official app you can select a value
-between 0 and 8 meters, and the default is `1.6`.
+between 0 and 8 meters, and the default is `1.6`. It always includes both
+parameters.
 
 The channel modes supported by a player are listed by element `zoneOptions` in
 its response from [/SyncStatus](#syncstatus). For example `left`, `right`,
@@ -1200,7 +1219,8 @@ SOUNDBAR+.
 
 The official app also uses this request to pair a wireless subwoofer with a
 player, with parameter `slaveChannelMode` set to `subwoofer` and `pairSlave` set
-to `1`.
+to `1`. There you can only select players that have element `pairWithSub` in the
+response from [/SyncStatus](#syncstatus).
 
 The [response](Samples/AddSlave.xml) contains the address and port numbers
 of slaves added. It can take some time before it is returned, the official app
@@ -1208,13 +1228,10 @@ waits up to 5 minutes.
 
 ### /SlaveVolume
 
-Volume is controlled via the primary device. The regular [/Volume](#volume)
-endpoint controls the volume for the player group as a whole by default. One can
-also control volumes of the devices individually, by using the
-[/Volume](#volume) endpoint with parameter `tell_slaves` set to value `0` to
-control the volume of the primary device, and then control volumes of specific
-secondary devices using a separate /SlaveVolume endpoint with parameter `slave`,
-and optionally `port`, as well as the same parameters to specify the volume
+Adjusts the volume of a secondary device in a fixed group, while the regular
+[/Volume](#volume) endpoint controls the group as a whole. The request is sent
+to the primary device, with parameter `slave`, and optionally `port`, for the
+secondary device, and the same parameters as /Volume to specify the volume
 value, such as `db`. Without any volume value, the response is the current
 volume of the secondary device, with attributes `min`, `max` and `step`.
 
@@ -1223,6 +1240,9 @@ from [/Settings](#settings) with `id=audio` it is setting `db`, with display nam
 "Balance" and a value between `-10` and `10` in steps of 0.5. Attribute `url` is
 this endpoint with the address and port number of the secondary device, e.g.
 `/SlaveVolume?slave=192.168.0.124:11000`.
+
+The official app does not use this for standard groups. There it sends
+[/Volume](#volume) to each device instead.
 
 ### /RemoveSlave
 
@@ -1242,10 +1262,17 @@ confirmation and sends it again with value `1`.
 The same request is used to delete a fixed group. The official app then
 specifies all of the secondary players, by using the complete request from
 attribute `zoneUngroup` in the response from [/SyncStatus](#syncstatus) for the
-primary player, e.g. `/RemoveSlave?slaves=192.168.0.124&ports=11000`. This means
-that a stereo pair is split up if the address is that of its secondary player.
+primary player, e.g. `/RemoveSlave?slaves=192.168.0.124&ports=11000`. That is
+safer than using the addresses from the `zoneSlave` elements, which can include
+a wireless subwoofer.
 
-The [response](Samples/RemoveSlave.xml) contains the SyncStatus.
+Because the request is the same for both kinds of groups, a stereo pair is split
+up if the address is that of its secondary player.
+
+The [response](Samples/RemoveSlave.xml) is the same as from
+[/SyncStatus](#syncstatus). In newer versions, e.g. in version 4.16.22, it has
+been seen to be from before the change, with the removed devices still included.
+A new request to /SyncStatus shows the result after a second or two.
 
 ## Configuration
 
