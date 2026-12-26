@@ -195,7 +195,7 @@ function Blu-PlayerName()
 		[string] $Device = $Device
 	)
 	# This is the name of the player itself, also known as the room name. If it is in a group, then see
-	# Blu-PlayerGroupName and Blu-PlayerZoneName for the name of that. They can be the same, e.g. in a stereo pair.
+	# Blu-PlayerGroupName and Blu-PlayerFixedGroupName for the name of that. They can be the same, e.g. in a stereo pair.
 	# TODO: Can be updated as well, but have not implemented that here yet.
 	(Blu-SyncStatus -Device $Device).name
 }
@@ -475,7 +475,7 @@ function Blu-VolumeSetPercent()
 		[string] $Device = $Device,
 		[Parameter(Mandatory=$True)]
 		[ValidateRange(0, 100)] [byte] $Value, # Percent of configured available volume range for the player
-		[switch] $TellSlaves # Also change the secondary players (slaves) in a multi-player group
+		[switch] $TellSlaves # Also change the secondary players (slaves) in a standard group
 	)
 	Blu-Invoke -Device $Device -Path Volume -Options @{ level = $Value; tell_slaves = [int]$TellSlaves.IsPresent }
 }
@@ -488,7 +488,7 @@ function Blu-VolumeSetDb()
 		[string] $Device = $Device,
 		[Parameter(Mandatory=$True)]
 		[ValidateRange(-90, 0)] [int16] $Value, # Limited by configured available volume range for the player, widest possible depends on the model, e.g. -90 to 0 for PULSE FLEX 2i.
-		[switch] $TellSlaves # Also change the secondary players (slaves) in a multi-player group
+		[switch] $TellSlaves # Also change the secondary players (slaves) in a standard group
 	)
 	Blu-Invoke -Device $Device -Path Volume -Options @{ abs_db = $Value; tell_slaves = [int]$TellSlaves.IsPresent }
 }
@@ -500,7 +500,7 @@ function Blu-VolumeAdjust()
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
 		[int16] $Value = 2, # Relative value in dB, negative is decrease, positive is increase.
-		[switch] $TellSlaves # Also change the secondary players (slaves) in a multi-player group
+		[switch] $TellSlaves # Also change the secondary players (slaves) in a standard group
 	)
 	Blu-Invoke -Device $Device -Path Volume -Options @{ db = $Value; tell_slaves = [int]$TellSlaves.IsPresent }
 }
@@ -512,7 +512,7 @@ function Blu-VolumeMute()
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
 		[switch] $Unmute,
-		[switch] $TellSlaves # Also change the secondary players (slaves) in a multi-player group
+		[switch] $TellSlaves # Also change the secondary players (slaves) in a standard group
 	)
 	Blu-Invoke -Device $Device -Path Volume -Options @{ mute = [int]!$Unmute.IsPresent; tell_slaves = [int]$TellSlaves.IsPresent }
 }
@@ -571,8 +571,10 @@ function Blu-Shuffle()
 # A group has one primary player (master), and one or more secondary players (slaves).
 # Argument Device is the primary player, since it represents the entire group.
 #
-# There are two kinds of groups: Ordinary multi-player groups, and fixed groups such as a stereo pair,
-# which are called zones in the API. All groups have a group name, but only fixed groups have a zone name.
+# There are two kinds of groups:
+# - Standard group: Players can be added and removed at any time.
+# - Fixed group: A stereo pair, home theater group or multi-player group. It is created and deleted as a whole,
+#   and is shown as a single player in the official app. In the API it is called "zone".
 #
 
 function Blu-PlayerGroupName()
@@ -583,19 +585,12 @@ function Blu-PlayerGroupName()
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device
 	)
-	# Only the primary player (master) returns the name, there is no output for other players.
-	(Blu-SyncStatus -Device $Device).group
-}
-function Blu-PlayerZoneName()
-{
-	[CmdletBinding(SupportsShouldProcess=$True)]
-	param(
-		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
-		[ValidateNotNullorEmpty()]
-		[string] $Device = $Device
-	)
-	# Only the primary player (master) in a fixed group returns the name, there is no output for other players.
-	(Blu-SyncStatus -Device $Device).zone
+	# Only the primary player (master) in a standard group returns the name, there is no output for other players.
+	# A fixed group also has a group name, but only has slave elements when it is part of a standard group. See Blu-PlayerFixedGroupName.
+	$SyncStatus = Blu-SyncStatus -Device $Device
+	if ($SyncStatus.slave) {
+		$SyncStatus.group
+	}
 }
 function Blu-PlayerGroupAdd()
 {
@@ -606,26 +601,12 @@ function Blu-PlayerGroupAdd()
 		[string] $Device = $Device,
 		[string] $GroupName, # Default is a name generated from the names of the players
 		[Parameter(Mandatory=$True)]
-		[string] $SlaveIP, # Address of the secondary player (slave) to add. To add an entire stereo pair, use the address of its primary player (master).
-		[ValidateSet('MultiPlayer', 'StereoPair', 'HomeTheater')] [string] $GroupType, # MultiPlayer is default and creates an ordinary group, the others create a fixed group (zone).
-		[string] $SlaveType = 'right' # Side of the secondary player (slave) in a stereo pair, the primary player (master) gets the other one
+		[string] $SlaveIP # Address of the secondary player (slave) to add. To add an entire fixed group, use the address of its primary player (master).
 	)
+	# Only for standard groups, see Blu-PlayerFixedGroupCreate for fixed groups.
 	$Options = @{ slave = $SlaveIP }
 	if ($GroupName) {
 		$Options['group'] = $GroupName
-	}
-	if ($GroupType -eq 'StereoPair') {
-		if ($SlaveType -eq 'right') {
-			$Options['channelMode'] = 'left'
-			$Options['slaveChannelMode'] = 'right'
-		} elseif ($SlaveType -eq 'left') {
-			$Options['channelMode'] = 'right'
-			$Options['slaveChannelMode'] = 'left'
-		} else {
-			throw "SlaveType in StereoPair must be either 'left' or 'right'"
-		}
-	} elseif ($GroupType -eq 'HomeTheater') {
-		throw "HomeTheater groups not implemented yet - see README.md"
 	}
 	Blu-Invoke -Device $Device -Path AddSlave -Options $Options
 }
@@ -637,9 +618,87 @@ function Blu-PlayerGroupRemove()
 		[ValidateNotNullorEmpty()]
 		[string] $Device = $Device,
 		[Parameter(Mandatory=$True)]
-		[string] $SlaveIP # Address of the secondary player (slave) to remove. If it is the secondary player in a stereo pair, the pair is split up.
+		[string] $SlaveIP # Address of the secondary player (slave) to remove. To remove an entire fixed group, use the address of its primary player (master).
 	)
+	# Only for standard groups, see Blu-PlayerFixedGroupDelete for fixed groups. But the request is the same,
+	# so if this is the address of the secondary player in a stereo pair, then the pair is split up.
 	Blu-Invoke -Device $Device -Path RemoveSlave -Options @{ slave = $SlaveIP } | Out-Null
+}
+function Blu-PlayerFixedGroupName()
+{
+	[CmdletBinding(SupportsShouldProcess=$True)]
+	param(
+		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
+		[ValidateNotNullorEmpty()]
+		[string] $Device = $Device
+	)
+	# Only the primary player (master) in a fixed group returns the name, there is no output for other players.
+	(Blu-SyncStatus -Device $Device).zone
+}
+function Blu-PlayerFixedGroupCreate()
+{
+	[CmdletBinding(SupportsShouldProcess=$True)]
+	param(
+		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
+		[ValidateNotNullorEmpty()]
+		[string] $Device = $Device, # For HomeTheater this must be the player in front, which has all the front channels
+		[Parameter(Mandatory=$True)]
+		[ValidateSet('StereoPair', 'HomeTheater', 'MultiPlayer')] [string] $GroupType,
+		[string] $GroupName, # Default is a name generated from the names of the players
+		[Parameter(Mandatory=$True)]
+		[string[]] $SlaveIP, # Addresses of all the secondary players (slaves), since they cannot be added later. One for StereoPair, one or two (left and right) for HomeTheater.
+		[ValidateSet('left', 'right')] [string] $SlaveChannel = 'right', # Only for StereoPair: Side of the secondary player (slave), the primary player (master) gets the other one
+		[double] $Distance, # Only for HomeTheater: Meters from the listening position to the primary player (master)
+		[double[]] $SlaveDistance # Only for HomeTheater: Meters from the listening position to each of the secondary players (slaves)
+	)
+	# TODO: HomeTheater and MultiPlayer are untested, but the requests are the same as from the official app.
+	$Options = @{ slaves = $SlaveIP; ports = @($RestApiPort) * $SlaveIP.Count }
+	if ($GroupName) {
+		$Options['group'] = $GroupName
+	}
+	if ($GroupType -eq 'StereoPair') {
+		if ($SlaveIP.Count -gt 1) {
+			throw "StereoPair can only have one secondary player"
+		}
+		if ($SlaveChannel -eq 'right') {
+			$Options['channelMode'] = 'left'
+			$Options['slaveChannelMode'] = 'right'
+		} else {
+			$Options['channelMode'] = 'right'
+			$Options['slaveChannelMode'] = 'left'
+		}
+	} elseif ($GroupType -eq 'HomeTheater') {
+		$Options['channelMode'] = 'front'
+		if ($SlaveIP.Count -eq 1) {
+			$Options['slaveChannelMode'] = 'side' # Both sides from the same player, e.g. a POWERNODE
+		} elseif ($SlaveIP.Count -eq 2) {
+			$Options['slaveChannelMode'] = 'side_left', 'side_right'
+		} else {
+			throw "HomeTheater can only have one or two secondary players"
+		}
+		if ($PSBoundParameters.ContainsKey('Distance')) {
+			$Options['distance'] = $Distance
+		}
+		if ($PSBoundParameters.ContainsKey('SlaveDistance')) {
+			$Options['slaveDistance'] = $SlaveDistance
+		}
+	} else {
+		$Options['channelMode'] = 'default'
+		$Options['slaveChannelMode'] = @('default') * $SlaveIP.Count
+	}
+	Blu-Invoke -Device $Device -Path AddSlave -Options $Options
+}
+function Blu-PlayerFixedGroupDelete()
+{
+	[CmdletBinding(SupportsShouldProcess=$True)]
+	param(
+		[Parameter(HelpMessage='The hostname or IP address of the BluOS device to control')]
+		[ValidateNotNullorEmpty()]
+		[string] $Device = $Device,
+		[Parameter(Mandatory=$True)]
+		[string[]] $SlaveIP # Addresses of all the secondary players (slaves), i.e. (Blu-SyncStatus).zoneSlave.id
+	)
+	Blu-Invoke -Device $Device -Path RemoveSlave -Options @{ slaves = $SlaveIP; ports = @($RestApiPort) * $SlaveIP.Count } | Out-Null
 }
 
 #

@@ -475,9 +475,9 @@ To control the volume for [player groups](#player-groups), you send the request
 to the primary player device and can also include the parameter `tell_slaves`
 set to value `1` if you want to control the volume for the entire group as a
 whole, or `0` if not (default is `1` for fixed groups). The value probably only
-matters for multi-player groups, because the official app uses both `0` and `1`
-to control a fixed group as a whole. The volume for secondary players in the
-group can be adjusted individually with a separate [/SlaveVolume](#slavevolume)
+matters for standard groups, because the official app uses both `0` and `1` to
+control a fixed group as a whole. The volume for secondary players in the group
+can be adjusted individually with a separate [/SlaveVolume](#slavevolume)
 endpoint.
 
 The current volume in percent (`volume`) and dB (`db`, previously `outlevel`)
@@ -1047,11 +1047,35 @@ minutes, or empty if it is off. Current value can be found from [/Status](#statu
 
 ## Player groups
 
-BluOS supports grouping players in different modes:
+BluOS supports two kinds of groups:
 
-- Multi-Player Group
+- Standard group, where players can be added and removed at any time. In the
+  official app this is done from the player drawer, either by clicking the `+`
+  symbol on players to add them to the current player's group, or by clicking
+  the "Group all" button. The group gets an auto-generated name as a combination
+  of the individual names of the players, e.g. "Kitchen+Bedroom", or
+  "Kitchen + 2" if there are more than two.
+- Fixed group, where the players work together as a single player, and are also
+  shown as one in the official app. It is created and deleted as a whole, so
+  players cannot be added or removed later. In the official app this is done
+  from the fixed groups menu, where you select the type of group, get help
+  configuring it (e.g. pick which one is left and which is right in a stereo
+  pair, by playing a sound on each of them), and also give it a custom name.
+
+There are three types of fixed groups:
+
 - Stereo Pair
 - Home Theater Group
+- Multi-Player Group, which acts similarly to a standard group
+
+In the API a fixed group is called "zone", e.g. in the response from
+[/SyncStatus](#syncstatus), while "group" can be either of the two kinds. The
+official sources use different names for standard groups: The support articles
+say standard grouping, or [standard multiroom
+grouping](https://support.bluos.net/hc/en-us/articles/360044050794), as opposed
+to [fixed
+groups](https://support.bluos.net/hc/en-us/articles/360000220107-How-to-create-Fixed-Groups),
+while the official documentation of the API says default player grouping.
 
 A group has one primary player, also known as main or master, and one or many
 secondary players, also known as slaves. The official documentation and app say
@@ -1063,54 +1087,43 @@ to this, e.g. selecting the music source. But if such requests are sent to a
 secondary player instead, then they will automatically be proxied to the primary
 player.
 
-In the official app there are two main roads to creating a group:
-
-- Quick create multi-player group from the player drawer, either
-by clicking `+` symbol on players to add to current player's group,
-or by clicking the "Group all" button. These will always be
-multi-player groups, and they will get an auto-generated name as a
-combination of the individual names of the players, e.g. "Kitchen+Bedroom",
-or "Kitchen + 2" if there are more than two. This is also referred
-to as standard multiroom grouping in official documentation.
-- Fixed groups menu, where you can select any of the supported
-group modes, get help configuring them (e.g. pick which one is left
-and which is right in a stereo pair, by playing a sound on each of them),
-and also give the group a custom name.
-
 Note that each device can only be part of a single group at a time. The
-exception is that the official app can add a fixed group to a multi-player
-group, as if it was a single player. It then uses the address of the primary
-player in the fixed group.
+exception is that a fixed group can be added to a standard group, as if it was a
+single player. The official app then uses the address of the primary player in
+the fixed group. According to the support article about fixed groups, a stereo
+pair cannot be part of another fixed group.
 
 ### Group information
 
 The response from [/SyncStatus](#syncstatus) describes the group that the player
-is in, where fixed groups are called "zone". There are several names in it:
+is in. There are several names in it:
 
 - `name` : The name of the player itself, also known as the room name, see
   [/Name](#name).
 - `modelName` : The name of the product. For the primary player in a fixed group
   it is the type of group instead, e.g. "Stereo Pair", and then only `model`
   tells which product it is.
-- `group` : The name of the group, only for the primary player.
+- `group` : The name of the group, only for the primary player. A fixed group has
+  this as well, but the official app only uses it as the name of a standard
+  group, i.e. when there are `slave` elements.
 - `zone` : The name of the fixed group, only for the primary player. The
   official app shows this instead of `name`.
 
 For the primary player in a stereo pair, `name`, `group` and `zone` can all be
-the same. If the pair is part of a multi-player group, then `group` is probably
-the name of that group, and `zone` still the name of the pair. This has not been
+the same. If the pair is part of a standard group, then `group` is probably the
+name of that group, and `zone` still the name of the pair. This has not been
 tested, but it is how the official app uses them.
 
 The following attributes and elements tell which role the player has. A player
 that is not in a group has none of them.
 
-| Type of group      | Primary player                   | Secondary player                |
-| ------------------ | -------------------------------- | ------------------------------- |
-| Multi-player group | `slave`                          | `master`                        |
-| Fixed group        | `zoneController` and `zoneSlave` | `managedZoneSlave` and `master` |
+| Kind of group  | Primary player                   | Secondary player                |
+| -------------- | -------------------------------- | ------------------------------- |
+| Standard group | `slave`                          | `master`                        |
+| Fixed group    | `zoneController` and `zoneSlave` | `managedZoneSlave` and `master` |
 
-- `slave` : One element for each secondary player in a multi-player group, with
-  its address (`id`) and `port`, and in newer versions also `name` and `model`.
+- `slave` : One element for each secondary player in a standard group, with its
+  address (`id`) and `port`, and in newer versions also `name` and `model`.
 - `zoneSlave` : One element for each secondary player in a fixed group, with its
   address (`id`), `port`, `modelName`, `channelMode` and `channelName`.
 - `master` : The address of the primary player, with attribute `port`.
@@ -1145,27 +1158,40 @@ default 11000).
 Optional parameter `group` can be specified to give the group a name,
 by default it will be generated from the names of the devices.
 
-The default is to create a multi-player group. To set up a stereo pair
-you must also specify parameters `channelMode` and `slaveChannelMode`,
-one of them with value `left` and the other one with value `right`.
-(Multi-player group have implicit value `default` for both
-`channelMode` and `slaveChannelMode`). The official app only sends this value,
-and a name in `group`, when it creates a multi-player group as a fixed group.
+The default is to create a standard group, or to add players to it if there
+already is one. To create a fixed group you must also specify parameters
+`channelMode` for the primary player and `slaveChannelMode` for the secondary
+player. The latter is a comma-separated list, with one mode for each of them, if
+there is more than one.
 
-To set up a home theater group, specify parameters `channelMode` and
-`slaveChannelMode`, with values `front`, `side`, `side_left` or `side_right`.
-When grouping multiple secondary players with comma-separated `slaves`, you
-must specify a mode for each of them with a comma-separated value in
-`slaveChannelMode` as well. A home theater group requires a CINEMA, SOUNDBAR
-or POWERNODE device in front, i.e. configured with channel mode `front`, and
-this will typically be the primary device of the group. Then you can use a pair
-of for example FLEX devices as rear, configured with slave channel modes
-`side_left` and `side_right`, or you can use a POWERNODE stereo as rear,
-configured with slave channel mode `side`. You can also configure the listening
-position using parameter `distance` for distance from your listening position to
-the primary, and parameter `slaveDistance` for distance to the secondary, the
-latter a comma-separated list if more than one secondary. Distances are in meters,
-and may contain decimals, e.g. `1.2`.
+| Type of fixed group                         | `channelMode`     | `slaveChannelMode`      |
+| ------------------------------------------- | ----------------- | ----------------------- |
+| Stereo Pair                                 | `left` or `right` | `right` or `left`       |
+| Home Theater Group with 1 secondary player  | `front`           | `side`                  |
+| Home Theater Group with 2 secondary players | `front`           | `side_left,side_right`  |
+| Multi-Player Group                          | `default`         | `default`, for each one |
+
+Standard groups have implicit value `default` for both parameters, but the
+official app only sends this value when it creates a fixed group. It also always
+includes a name in `group` for fixed groups, and never for standard groups.
+
+A home theater group has one device in front, for example CINEMA, SOUNDBAR or
+POWERNODE, and the official app always uses this as the primary player. All of
+the front channels come from this device, i.e. left and right, and with some
+models also center, so you cannot use separate devices for them. Then you can
+use a pair of for example FLEX devices as rear left and right, or a single
+device with speakers on both sides, for example POWERNODE. The support article
+about [compatible
+players](https://support.bluos.net/hc/en-us/articles/360043743094-What-players-are-compatible-with-Home-Theater-Grouping)
+also tells which of them support 5 channels, and which support 4 because they
+have no center.
+
+For home theater you can also configure the listening position using parameter
+`distance` for distance from your listening position to the primary, and
+parameter `slaveDistance` for distance to the secondary, the latter a
+comma-separated list if more than one secondary. Distances are in meters, and
+may contain decimals, e.g. `1.2`. In the official app you can select a value
+between 0 and 8 meters, and the default is `1.6`.
 
 The channel modes supported by a player are listed by element `zoneOptions` in
 its response from [/SyncStatus](#syncstatus). For example `left`, `right`,
@@ -1200,9 +1226,11 @@ this endpoint with the address and port number of the secondary device, e.g.
 
 ### /RemoveSlave
 
-Removes a device from a group, and the entire group when there is only
+Removes a device from a standard group, and the entire group when there is only
 one device left in it. Required parameter `slave` or `slaves`, and
-optional parameter `port` or `ports`.
+optional parameter `port` or `ports`. To remove an entire fixed group from a
+standard group, the official app uses the address of the primary player in the
+fixed group.
 
 According to the official documentation the primary player can be removed as
 well. If the group has three or more players, the remaining ones will form a new
@@ -1211,13 +1239,11 @@ the primary player was playing from one of its inputs. The official app sends
 the request with parameter `force` set to `0`, and if it fails it asks for
 confirmation and sends it again with value `1`.
 
-The same request is used for fixed groups. This means that a stereo pair is
-split up if the address is that of its secondary player.
-
-For a fixed group, attribute `zoneUngroup` in the response from
-[/SyncStatus](#syncstatus) for the primary player is the complete request for
-removing the group, e.g. `/RemoveSlave?slaves=192.168.0.124&ports=11000`. The
-official app uses this to delete fixed groups.
+The same request is used to delete a fixed group. The official app then
+specifies all of the secondary players, by using the complete request from
+attribute `zoneUngroup` in the response from [/SyncStatus](#syncstatus) for the
+primary player, e.g. `/RemoveSlave?slaves=192.168.0.124&ports=11000`. This means
+that a stereo pair is split up if the address is that of its secondary player.
 
 The [response](Samples/RemoveSlave.xml) contains the SyncStatus.
 
